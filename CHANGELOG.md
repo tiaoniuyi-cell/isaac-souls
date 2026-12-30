@@ -20,9 +20,43 @@
 ## [未发布]
 
 ### 计划中
-- 通用道具 / 遗物钩子系统（替换当前单一的 `cloudSword` 布尔开关）
-- 商店系统（为「余魂」提供消费出口）
-- 跨层难度缩放、分区域敌人变体与地形机制
+- 基于 v0.4.0 道具/武器/法术框架填充正式被动遗物、主武器、主动法术与消耗品内容
+- 商店消费系统与升级加点机（为「余魂」提供购买消耗品、道具与属性加点出口）
+- 激活「感应」异常状态效果（流血 / 剧毒 / 冻伤）与跨层难度缩放、分区域敌人变体
+
+---
+
+## [v0.4.0] - 2026-12-30
+
+### 架构升级与新增
+- **10 模块严格单向依赖架构与契约文档**：
+  - 保留 100% 离线双击 `index.html`（`file://`）直接运行能力，将前端脚本升级为 10 模块严格加载顺序：`core.js → content.js → effects.js → biomes.js → world.js → renderer.js → entities.js → hud.js → game.js → debug.js`（同步更新 `index.html`、`_test/shot.html`、`_test/diag.html` 与 `_test/smoke.cjs`）；`_test/map_audit.cjs` 前三模块（`core.js → biomes.js → world.js`）独立运行通过 `S.Pools` 存在性守卫保持兼容。
+  - 新增底层接口契约文档 `docs/ARCHITECTURE_v0.4.md`，明确 `S.RNG`、`S.Content`、`S.Pools`、`S.Mods`、`S.Events`、`S.Run` 与 `S.Debug` 公开接口与零基线回归约束。
+- **种子流随机数系统 `S.RNG`（`js/core.js`、`js/world.js`、`js/entities.js`、`js/game.js`、`js/hud.js`）**：
+  - 基于 FNV-1a 哈希 + Murmur3 Avalanche 混淆与 `S.mulberry32` 实现 `S.RNG`，支持 `normalizeSeed`（精确识别数字 `0` 与字符串 `'0'`，不被假值吞没）、`setSeed`、`getSeed`、`stream(name)` 与 `derive(name, salt)`。
+  - 划分 `'map'`、`'loot'`、`'combat'` 三条互不干扰的玩法随机流（粒子/刀光/音效/震屏/天气等纯表现仍使用 `Math.random()`，不污染复现流）。
+  - 支持 `?seed=<值>` URL 查询参数指定开局种子，并在暂停界面与角色状态面板（`drawStatusPanel`）显示当前局 `种子 #<seed>`。
+- **内容注册表与道具池 `js/content.js`（`S.Content` / `S.Pools`）**：
+  - 支持 `passive`、`active`、`weapon`、`consumable`、`boss`、`enemy` 6 类条目注册与严格校验（唯一 `id`、中英文 `name`、`desc`、`tags`、`unlocked`、`pools`、`weight` 与各类型专属 Schema）。
+  - 实现 `S.Pools.getPool` 与 `S.Pools.draw` 加权抽取（自动过滤未解锁与本局 `seenItems` 已出现条目，池空严格返回 `null`）。
+  - 预设注册 3 条基准/迁移/调试条目：默认武器 `'default_blade'`（与 `v0.3.3` `S.ATTACKS` 逐字段全等）、迁移后的第一件被动遗物 `'cloud_sword'`，以及带 `tags: ['debug']` 且不入任何正式池的调试主动道具 `'debug_ember_orb'`。
+- **数值修正管线、事件总线与局状态托管 `js/effects.js`（`S.Mods` / `S.Events` / `S.Run`）**：
+  - **`S.Mods`**：按 `基础值（S.Stats.computePlayerStats）→ add → mul → override → CAPS 上限钳制 → 整数/扇区面积联动` 计算最终属性，提供 `collectFromRun`、`apply`、`compute` 与 `explain(stat)`（完整追溯修改条目与来源）；`S.Player.prototype.recalcStats()` 同步重算生命/精力/攻速/范围/减伤/强韧，无道具与默认武器下与 `v0.3.3` 保持 100% 数值零回归。
+  - **`S.Events`**：实现 `on` / `off` / `offByTag` / `emit` / `clear` / `clearRun` / `listenerCount`；完整接入 `runStart`、`floorEnter`、`roomEnter`、`roomClear`、`enemyHit`、`enemyKill`、`bossKill`、`playerHurt`、`playerBlock`、`playerParry`、`playerRoll`、`riposte`、`itemGain`、`itemLose`、`activeUse`、`soulsGain` 共 **16 个核心事件**，以及受击前免伤拦截钩子 `beforePlayerHurt`；`startRun()` 自动调用 `clearRun()`、`openClassSelect()` / `toTitle()` 调用 `clear()` 防止跨局监听器泄漏。
+  - **`S.Run`**：集中托管 `seed`、`classId`、`baseAttrs`、`level`、`souls`、`kills`、`time`、`route`、`floor`、`passives`、`active`、`weapons`、`equippedWeapon`、`consumables`、`seenItems`、`flags` 共 16 项状态，提供 `addItem`、`removeItem`、`hasItem`、`itemCount`、`chargeActive`、`useActive`、`useConsumable`、`getEquippedWeapon`、`bindHooks`、`serialize()` 与 `S.Run.deserialize(json)`（完整保留非满充能并去重重绑钩子）。
+  - **`S.Game` 向后兼容代理**：将 `souls`、`kills`、`time`、`floor`、`route`、`seed` 与 `cloudSword` 代理至 `this.run`（局外自动读写私有后备字段）。
+- **云剑迁移、通用道具台座、主动槽位与状态面板扩展（`js/world.js`、`js/renderer.js`、`js/entities.js`、`js/hud.js`、`js/game.js`）**：
+  - 将原 `game.cloudSword` 硬编码分支迁移为 `cloud_sword` 被动道具的 `beforePlayerHurt` 钩子，清除其余源码对 `cloudSword` 的直接依赖。
+  - `S.World.placeContent()` 宝箱房改为通过 `S.Pools.draw('treasure')` 抽取通用道具台座（`S.World.items` / `S.World.item`），池空时自动生成 `'souls'`（`+50 魂`）余魂残渣兜底；`S.Renderer.drawItem` 保留云剑流云光效并新增通用圣物台座与余魂残渣绘制。
+  - `S.Player` 接入 `[Q]`（`KeyQ`）主动道具施放（清房自动充能 `+1`）与基于 `equippedWeapon.moveset` 的攻击前摇/范围比例缩放。
+  - `S.HUD` 左上角在持有主动道具时动态展示 `[Q] 道具名 (当前/上限)` 槽位；角色状态面板（`STATUS_PANEL_RECT`）新增「已持有道具（ITEMS）」分区并在衍生数值旁标注 `S.Mods.explain` 的差值与来源。
+- **调试作弊菜单 `js/debug.js`（`S.Debug`）**：
+  - 新增反引号（`` ` ``）开关的局内调试面板（开启时冻结战斗与计时，按 `Esc` 优先关闭面板），支持切换/重随/输入种子、快捷加魂/回满血精/主动充满/清当前房/传送至 Boss/商店/宝箱/起始房、浏览全部注册内容并一键给予或移除，以及分页查看全部 20 项衍生属性与 `S.Mods.explain` 来源明细。
+  - 同步暴露 `S.Debug.toggle` / `setOpen` / `give` / `remove` / `souls` / `heal` / `charge` / `tp` / `clearRoom` / `seed` / `mods` / `listContent` 控制台 API（`window.__SOULS_TEST__` 模式下禁用按键热键但保留完整 API 调用）。
+
+### 测试与文档
+- 扩展 `_test/smoke.cjs` 新增 **10 项 v0.4.0 框架测试组**：种子可复现与流隔离（含 `seed = 0`）、注册表校验、道具池权重/过滤/抽空兜底、数值修正管线顺序与 `explain`、`v0.3.3` 四职业真值零回归、16 个核心事件 + `beforePlayerHurt` 触发与防泄漏校验、云剑迁移、主动充能与 `KeyQ` 施放、`S.Run` 序列化往返、以及 `S.Debug` API。
+- 同步更新 `S.VERSION`（`0.4.0` · `2026-12-30` · `Relic Framework`）、`CHANGELOG.md`、`HANDOVER.md`、`README.md` 与 `docs/ARCHITECTURE_v0.4.md`。
 
 ---
 

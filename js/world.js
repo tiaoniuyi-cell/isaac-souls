@@ -30,6 +30,7 @@ S.World = {
   gates: [],
   torches: [],
   spawns: [],
+  items: [],
   item: null,
 
   playerStart: { x: 0, y: 0 },
@@ -105,6 +106,7 @@ S.World = {
   /* 一次随机的房间扩张尝试（类以撒 BFS + 严格 adj <= 1 无环树规则） */
   attempt: function (limit) {
     var cap = Math.max(1, limit || this.MAX_ROOMS);
+    var mapRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('map') : null;
     var rooms = [];
     var grid = Object.create(null);
     var start = this.makeRoom(0, 0, 'start');
@@ -134,7 +136,7 @@ S.World = {
             if (grid[this.key(nx + dirs[j].dx, ny + dirs[j].dy)]) adj++;
           }
           if (adj > 1) continue;
-          if (Math.random() >= this.SIDE_CHANCE) continue;
+          if ((mapRng ? mapRng.float() : Math.random()) >= this.SIDE_CHANCE) continue;
 
           var nr = this.makeRoom(nx, ny, 'normal');
           rooms.push(nr);
@@ -158,6 +160,8 @@ S.World = {
   },
 
   shuffle: function (arr) {
+    var mapRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('map') : null;
+    if (mapRng) return mapRng.shuffle(arr);
     var out = arr.slice();
     for (var i = out.length - 1; i > 0; i--) {
       var j = Math.floor(Math.random() * (i + 1));
@@ -170,6 +174,7 @@ S.World = {
 
   generate: function (floor, biomeId) {
     var n = Math.max(1, Math.floor(floor || 1));
+    var mapRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('map') : null;
     this.floor = n;
     if (biomeId) this.biomeId = biomeId;
     else if (!this.biomeId) this.biomeId = 'lothric';
@@ -187,12 +192,13 @@ S.World = {
     this.posts = [];
     this.torches = [];
     this.spawns = [];
+    this.items = [];
     this.item = null;
 
-    var target = S.randInt(range.min, range.max);
+    var target = mapRng ? mapRng.int(range.min, range.max) : S.randInt(range.min, range.max);
     var ok = false;
     for (var i = 0; i < 240; i++) {
-      if (i > 0 && i % 20 === 0) target = S.randInt(range.min, range.max);
+      if (i > 0 && i % 20 === 0) target = mapRng ? mapRng.int(range.min, range.max) : S.randInt(range.min, range.max);
       var res = this.attempt(target);
       if (res.rooms.length < range.min || res.rooms.length > range.max) continue;
       this.rooms = res.rooms;
@@ -470,6 +476,8 @@ S.World = {
    *  房间内容（火把 / 装饰元数据 / 敌人 / 宝箱房云剑）
    * ================================================================== */
   placeContent: function () {
+    var mapRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('map') : null;
+    var lootRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('loot') : null;
     var start = this.startRoom;
     this.playerStart = { x: start.cx, y: start.cy };
     this.bossSpawn = this.bossRoom
@@ -481,7 +489,9 @@ S.World = {
 
     for (var i = 0; i < this.rooms.length; i++) {
       var r = this.rooms[i];
-      var seed = ((r.gx * 92837111) ^ (r.gy * 689287499) ^ (this.genId * 2654435761)) | 0;
+      var seed = mapRng
+        ? mapRng.int(1, 0x7fffffff)
+        : (((r.gx * 92837111) ^ (r.gy * 689287499) ^ (this.genId * 2654435761)) | 0);
       var R = S.mulberry32(seed);
 
       if (r.type === 'boss') {
@@ -507,27 +517,72 @@ S.World = {
       r.decor = this.makeDecor(r, R);
       r.enemies = [];
 
-      if (r.type === 'normal') this.makeEnemies(r, R);
+      if (r.type === 'normal') {
+        this.makeEnemies(r, R);
+        r.cleared = false;
+      }
       for (var j = 0; j < r.enemies.length; j++) {
         var e = r.enemies[j];
         this.spawns.push({ type: e.type, x: e.x, y: e.y, room: r });
       }
     }
 
-    /* 宝箱房八角藏宝台中心附近刷出「云剑」 */
+    /* 宝箱房八角藏宝台中心附近从 'treasure' 池抽取道具或回退生成通用台座 */
+    this.items = [];
+    this.item = null;
     if (this.treasureRoom) {
       var tr = this.treasureRoom;
-      this.item = {
-        type: 'cloudsword',
-        name: '云剑',
-        x: tr.cx + (Math.random() * 2 - 1) * 32,
-        y: tr.cy + (Math.random() * 2 - 1) * 32,
-        taken: false
-      };
+      var px = tr.cx + (lootRng ? lootRng.range(-32, 32) : (Math.random() * 2 - 1) * 32);
+      var py = tr.cy + (lootRng ? lootRng.range(-32, 32) : (Math.random() * 2 - 1) * 32);
+      var ped = null;
+      if (S.Pools && S.Pools.draw) {
+        var drawn = S.Pools.draw('treasure', { rng: lootRng });
+        if (drawn) {
+          ped = {
+            type: 'item',
+            itemId: drawn.id,
+            kind: drawn.kind,
+            name: drawn.name.zh,
+            desc: drawn.desc.zh,
+            icon: drawn.icon,
+            x: px,
+            y: py,
+            taken: false,
+            room: tr
+          };
+        } else {
+          ped = {
+            type: 'souls',
+            amount: 50,
+            name: '余魂残渣',
+            desc: '凝聚的微弱余魂（+50 魂）',
+            x: px,
+            y: py,
+            taken: false,
+            room: tr
+          };
+        }
+      } else {
+        ped = {
+          type: 'item',
+          itemId: 'cloud_sword',
+          kind: 'passive',
+          name: '云剑',
+          desc: '出刀时格挡面前来袭近战，并将敌人击飞。',
+          icon: 'cloud_sword',
+          x: px,
+          y: py,
+          taken: false,
+          room: tr
+        };
+      }
+      this.items = [ped];
+      this.item = ped;
     }
   },
 
   makeEnemies: function (room, R) {
+    var mapRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('map') : null;
     var d = room.dist;
     var count;
     if (d <= 1) count = 1;
@@ -540,7 +595,7 @@ S.World = {
     if (d >= 6) pool.push('elite', 'archer');
 
     for (var i = 0; i < count; i++) {
-      var type = pool[S.randInt(0, pool.length - 1)];
+      var type = pool[mapRng ? mapRng.int(0, pool.length - 1) : S.randInt(0, pool.length - 1)];
       var pos = this.randomPoint(room, R, 140);
       room.enemies.push({ type: type, x: pos.x, y: pos.y });
     }

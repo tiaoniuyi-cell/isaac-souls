@@ -59,8 +59,8 @@ global.performance = { now: () => Date.now() };
 
 global.__SOULS_TEST__ = true;
 
-/* ---------------- 载入全部 7 个模块 ---------------- */
-const MODULES = ['core.js', 'biomes.js', 'world.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js'];
+/* ---------------- 载入全部 10 个模块 ---------------- */
+const MODULES = ['core.js', 'content.js', 'effects.js', 'biomes.js', 'world.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js', 'debug.js'];
 for (const f of MODULES) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), { filename: f });
 }
@@ -174,7 +174,7 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.3.3', '当前发布版本号为 0.3.3（' + S.VERSION + '）');
+  assert(S.VERSION === '0.4.0', '当前发布版本号为 0.4.0（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
   assert(S.versionLabel() === 'v' + S.VERSION, '版本显示标签正确（' + S.versionLabel() + '）');
@@ -183,7 +183,9 @@ try {
   assert(changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
     'CHANGELOG.md 包含当前版本条目（v' + S.VERSION + '）');
   assert(S.Biomes && S.World && S.Renderer && S.HUD && S.Game && S.Player && S.Boss,
-    '全部 7 个模块正确挂载至 window.S');
+    '全部核心旧模块正确挂载至 window.S');
+  assert(S.RNG && S.Content && S.Pools && S.Mods && S.Events && S.Run && S.Debug,
+    '全部 v0.4.0 新增底层模块（RNG / Content / Pools / Mods / Events / Run / Debug）正确挂载至 window.S');
   assert(!fs.existsSync(path.join(ROOT, 'js', 'main.js')), '已清理旧版单体 js/main.js');
 
   console.log('【九大魂系经典地图配置】');
@@ -240,7 +242,7 @@ try {
     '特殊房只和一间普通房相连');
   assert(specials.every(r => !r.links.some(nb => specials.indexOf(nb) >= 0)), '特殊房间之间不相连');
 
-  assert(W.item && W.item.type === 'cloudsword' && !W.item.taken, '宝箱房里刷出了云剑');
+  assert(W.item && W.item.type === 'item' && W.item.itemId === 'cloud_sword' && !W.item.taken, '宝箱房里刷出了云剑');
   assert(W.item.x > W.treasureRoom.x0 && W.item.x < W.treasureRoom.x1 &&
     W.item.y > W.treasureRoom.y0 && W.item.y < W.treasureRoom.y1, '云剑在宝箱房内部');
   assert(!W.circleHitsWall(W.item.x, W.item.y, 12), '云剑不在墙里');
@@ -1044,6 +1046,594 @@ try {
   assert(game.projectiles.every(pr => finite(pr.x) && finite(pr.y)), '弹道坐标有效');
   assert(game.hazards.every(h => finite(h.x) && finite(h.y)), '陷阱坐标有效');
   assert(S.fx.list.length < 1200, '粒子数量受控（' + S.fx.list.length + '）');
+
+  /* ==================================================================
+   *  v0.4.0 底层框架新增 10 项测试组
+   * ================================================================== */
+
+  /* 1. 种子可复现 */
+  console.log('【1. 种子可复现与独立随机流】');
+  assert(S.RNG.normalizeSeed(0) === 0 && S.RNG.normalizeSeed('0') === 0,
+    '数值 0 与字符串 "0" 均被识别为合法种子 0（不被假值吞没）');
+  const snapshotFloor = () => ({
+    seed: game.seed,
+    floor: W.floor,
+    biomeId: W.biomeId,
+    rooms: W.rooms.map(r => `${r.gx},${r.gy}:${r.type}:${doorsOf(r).join('')}`),
+    boss: W.bossRoom ? `${W.bossRoom.gx},${W.bossRoom.gy}` : null,
+    treasure: W.treasureRoom ? `${W.treasureRoom.gx},${W.treasureRoom.gy}` : null,
+    shop: W.shopRoom ? `${W.shopRoom.gx},${W.shopRoom.gy}` : null,
+    spawns: W.spawns.map(sp => `${sp.type}@${sp.x.toFixed(2)},${sp.y.toFixed(2)}`),
+    item: W.item ? `${W.item.type}:${W.item.itemId || W.item.amount}@${W.item.x.toFixed(2)},${W.item.y.toFixed(2)}` : null
+  });
+
+  game.startRun('lothric', 'vagabond', 0);
+  assert(game.seed === 0 && game.run && game.run.seed === 0, '使用 seed = 0 开局时种子精确保留为 0');
+  const runA_f1 = snapshotFloor();
+  killCurrentBoss();
+  game.descend('siofra');
+  const runA_f2 = snapshotFloor();
+
+  game.startRun('lothric', 'vagabond', 0);
+  const runB_f1 = snapshotFloor();
+  killCurrentBoss();
+  game.descend('siofra');
+  const runB_f2 = snapshotFloor();
+
+  assert(JSON.stringify(runA_f1) === JSON.stringify(runB_f1),
+    '相同种子（seed=0）+ 相同出身 + 相同路线下第 1 层房间布局、门洞、刷怪与宝箱坐标完全一致');
+  assert(JSON.stringify(runA_f2) === JSON.stringify(runB_f2),
+    '相同种子（seed=0）+ 相同出身 + 相同路线下第 2 层房间布局、门洞、刷怪与宝箱坐标完全一致');
+
+  game.startRun('lothric', 'vagabond', 112233);
+  const runC_f1 = snapshotFloor();
+  game.startRun('lothric', 'vagabond', 445566);
+  const runD_f1 = snapshotFloor();
+  assert(JSON.stringify(runC_f1) !== JSON.stringify(runD_f1),
+    '不同种子（112233 vs 445566）生成不同的地牢布局与坐标');
+
+  S.RNG.setSeed(42);
+  const lootBase = Array.from({ length: 5 }, () => S.RNG.stream('loot').float());
+  const combatBase = Array.from({ length: 5 }, () => S.RNG.stream('combat').float());
+  S.RNG.setSeed(42);
+  for (let mi = 0; mi < 50; mi++) S.RNG.stream('map').float();
+  const lootAfterMap = Array.from({ length: 5 }, () => S.RNG.stream('loot').float());
+  const combatAfterMap = Array.from({ length: 5 }, () => S.RNG.stream('combat').float());
+  assert(JSON.stringify(lootBase) === JSON.stringify(lootAfterMap) &&
+    JSON.stringify(combatBase) === JSON.stringify(combatAfterMap),
+    'S.RNG 的 map / loot / combat 命名流互不干扰');
+
+  /* 2. 注册表校验 */
+  console.log('【2. 内容注册表校验】');
+  const throwsOnRegister = (def) => {
+    try {
+      S.Content.register(def);
+      return false;
+    } catch (e) {
+      return true;
+    }
+  };
+  assert(throwsOnRegister(null), 'S.Content.register 拒绝非对象定义');
+  assert(throwsOnRegister({ kind: 'passive', name: { zh: '缺ID' }, desc: { zh: '测试' } }), '拒绝缺失 id');
+  assert(throwsOnRegister({ id: '   ', kind: 'passive', name: { zh: '空ID' }, desc: { zh: '测试' } }), '拒绝空白 id');
+  assert(throwsOnRegister({ id: 'bad_kind_test', kind: 'spell_invalid', name: { zh: '非法类型' }, desc: { zh: '测试' } }), '拒绝非法 kind');
+  assert(throwsOnRegister({ id: 'no_name_zh', kind: 'passive', name: { en: 'NO_ZH' }, desc: { zh: '测试' } }), '拒绝缺失 name.zh');
+  assert(throwsOnRegister({ id: 'no_desc_zh', kind: 'passive', name: { zh: '缺描述' }, desc: {} }), '拒绝缺失 desc.zh');
+  assert(throwsOnRegister({ id: 'neg_weight', kind: 'passive', name: { zh: '负权重' }, desc: { zh: '测试' }, weight: -1 }), '拒绝负数 weight');
+  assert(throwsOnRegister({ id: 'bad_active', kind: 'active', name: { zh: '坏主动' }, desc: { zh: '测试' } }), '拒绝缺失 active.onUse');
+  assert(throwsOnRegister({ id: 'bad_weapon', kind: 'weapon', name: { zh: '坏武器' }, desc: { zh: '测试' }, moveset: { light: { dmg: 10 } } }),
+    '拒绝字段不完整的 weapon.moveset');
+  assert(throwsOnRegister({ id: 'bad_cons', kind: 'consumable', name: { zh: '坏消耗品' }, desc: { zh: '测试' } }), '拒绝缺失 consumable.onUse');
+  assert(throwsOnRegister({ id: 'cloud_sword', kind: 'passive', name: { zh: '重复云剑' }, desc: { zh: '测试' } }), '拒绝重复注册 id');
+
+  const regCons = S.Content.register({
+    id: 'test_debug_tonic',
+    kind: 'consumable',
+    name: { zh: '调试药露', en: 'DEBUG TONIC' },
+    desc: { zh: '测试用消耗品：微弱回复。' },
+    tags: ['debug'],
+    pools: [],
+    weight: 0,
+    price: 30,
+    maxStack: 4,
+    onUse: (ctx) => {
+      if (ctx && ctx.player) ctx.player.hp = Math.min(ctx.player.hpMax, ctx.player.hp + 10);
+      return true;
+    }
+  });
+  assert(regCons && S.Content.has('test_debug_tonic') && S.Content.get('test_debug_tonic').maxStack === 4,
+    '合法条目注册成功，has/get 返回正确数据');
+  const debugConsList = S.Content.list('consumable', e => e.tags.indexOf('debug') >= 0);
+  assert(debugConsList.length >= 1 && debugConsList.some(e => e.id === 'test_debug_tonic'),
+    'S.Content.list 按 kind 与 filterFn 正确过滤');
+
+  /* 3. 道具池 */
+  console.log('【3. 道具池权重 / 过滤 / 抽空兜底】');
+  S.Content.register({
+    id: 'test_pool_heavy',
+    kind: 'passive',
+    name: { zh: '测试重权石' },
+    desc: { zh: '权重 9' },
+    tags: ['debug'],
+    pools: ['__test_pool__'],
+    weight: 9
+  });
+  S.Content.register({
+    id: 'test_pool_light',
+    kind: 'passive',
+    name: { zh: '测试轻权石' },
+    desc: { zh: '权重 1' },
+    tags: ['debug'],
+    pools: ['__test_pool__'],
+    weight: 1
+  });
+  S.Content.register({
+    id: 'test_pool_locked',
+    kind: 'passive',
+    name: { zh: '测试未解锁石' },
+    desc: { zh: 'unlocked=false' },
+    tags: ['debug'],
+    unlocked: false,
+    pools: ['__test_pool__'],
+    weight: 100
+  });
+
+  const poolRun = new S.Run({ seed: 77 });
+  const distRng = S.RNG.derive('pool_test', 1);
+  let heavyHits = 0, lightHits = 0, lockedHits = 0;
+  for (let di = 0; di < 1000; di++) {
+    const picked = S.Pools.draw('__test_pool__', { run: poolRun, includeSeen: true, markSeen: false, rng: distRng });
+    if (picked.id === 'test_pool_heavy') heavyHits++;
+    else if (picked.id === 'test_pool_light') lightHits++;
+    else if (picked.id === 'test_pool_locked') lockedHits++;
+  }
+  assert(lockedHits === 0, 'unlocked === false 的条目默认不被抽取');
+  assert(heavyHits > 750 && lightHits < 250 && heavyHits > lightHits * 4,
+    `道具池按权重分布抽取（权重9=${heavyHits} 次，权重1=${lightHits} 次）`);
+  assert(S.Pools.getPool('__test_pool__', { run: poolRun, includeLocked: true }).some(e => e.id === 'test_pool_locked'),
+    'includeLocked: true 时可包含未解锁条目');
+
+  const d1 = S.Pools.draw('__test_pool__', { run: poolRun, rng: S.RNG.derive('pool_seen', 1) });
+  const d2 = S.Pools.draw('__test_pool__', { run: poolRun, rng: S.RNG.derive('pool_seen', 2) });
+  const d3 = S.Pools.draw('__test_pool__', { run: poolRun, rng: S.RNG.derive('pool_seen', 3) });
+  assert(d1 && d2 && d1.id !== d2.id && poolRun.seenItems.indexOf(d1.id) >= 0 && poolRun.seenItems.indexOf(d2.id) >= 0,
+    'seenItems 自动记录并排除本局已抽取条目');
+  assert(d3 === null, '道具池抽空时 S.Pools.draw 返回 null');
+
+  game.startRun('lothric', 'vagabond', 777);
+  assert(W.item && W.item.type === 'item' && W.item.itemId === 'cloud_sword', '首层宝箱房抽到 cloud_sword');
+  killCurrentBoss();
+  game.descend('siofra');
+  assert(W.item && W.item.type === 'souls' && W.item.amount === 50 && !W.item.taken,
+    'treasure 池抽空后宝箱房生成 type: "souls" 兜底台座');
+
+  /* 4. 修正管线 */
+  console.log('【4. 数值修正管线（add -> mul -> override -> 上限钳制）】');
+  const pipeBase = S.Stats.computePlayerStats({ vigor: 10, endurance: 10, strength: 10, dexterity: 10, arcane: 10 });
+  const pipeMods = [
+    { stat: 'attackPower', op: 'mul', value: 2.0, source: '测试乘法' },
+    { stat: 'attackPower', op: 'add', value: 0.5, source: '测试加法1' },
+    { stat: 'attackPower', op: 'add', value: 0.5, source: '测试加法2' },
+    { stat: 'moveSpeed', op: 'add', value: 50, source: '测试加速' },
+    { stat: 'moveSpeed', op: 'mul', value: 1.5, source: '测试倍速' },
+    { stat: 'damageReduction', op: 'add', value: 5.0, source: '测试超限减伤' }
+  ];
+  const pipeRes = S.Mods.apply(pipeBase, pipeMods);
+  assert(Math.abs(pipeRes.stats.attackPower - ((pipeBase.attackPower + 1.0) * 2.0)) < 1e-6,
+    `严格执行先 add 后 mul（attackPower=${pipeRes.stats.attackPower}）`);
+  assert(pipeRes.stats.moveSpeed === Math.round((pipeBase.moveSpeed + 50) * 1.5),
+    `moveSpeed 先加后乘并取整（${pipeRes.stats.moveSpeed}）`);
+  assert(pipeRes.stats.damageReduction === S.Mods.CAPS.damageReduction.max && pipeRes.traces.damageReduction.capped === true,
+    `damageReduction 触发 CAPS 上限钳制（${pipeRes.stats.damageReduction}）`);
+
+  const ovRes = S.Mods.apply(pipeBase, pipeMods.concat([{ stat: 'attackPower', op: 'override', value: 2.75, source: '测试覆写' }]));
+  assert(ovRes.stats.attackPower === 2.75, 'override 在 add/mul 之后生效（2.75）');
+  const ovCapRes = S.Mods.apply(pipeBase, [{ stat: 'attackPower', op: 'override', value: 999, source: '测试超限覆写' }]);
+  assert(ovCapRes.stats.attackPower === S.Mods.CAPS.attackPower.max, 'override 仍受 CAPS 上限钳制');
+
+  const expAtk = S.Mods.explain('attackPower', pipeMods);
+  assert(expAtk && expAtk.entries.length === 3 && expAtk.entries.some(e => e.source === '测试加法1') &&
+    expAtk.entries.some(e => e.source === '测试乘法'), 'S.Mods.explain(stat) 返回完整修正条目与来源');
+
+  S.Content.register({
+    id: 'test_hp_relic',
+    kind: 'passive',
+    name: { zh: '测试生命护符' },
+    desc: { zh: '测试用 maxHp +40 修正' },
+    tags: ['debug'],
+    pools: [],
+    modifiers: [{ stat: 'maxHp', op: 'add', value: 40 }]
+  });
+  game.startRun('lothric', 'vagabond', 101);
+  const plMod = game.player;
+  const baseMaxHp = plMod.hpMax;
+  plMod.hp = 80;
+  game.run.addItem('test_hp_relic');
+  assert(plMod.hpMax === baseMaxHp + 40 && plMod.hp === 120,
+    '获得增加 maxHp 道具时 player.recalcStats() 同步提升当前生命');
+  const expHp = S.Mods.explain('maxHp');
+  assert(expHp && expHp.delta === 40 && expHp.entries.length === 1 && expHp.entries[0].source === '测试生命护符',
+    '局内 S.Mods.explain("maxHp") 准确显示来源与差值');
+  plMod.hp = plMod.hpMax;
+  game.run.removeItem('test_hp_relic');
+  assert(plMod.hpMax === baseMaxHp && plMod.hp === baseMaxHp,
+    '移除增加 maxHp 道具时当前生命同步钳制回新上限');
+
+  /* 5. 回归 */
+  console.log('【5. v0.3.3 零回归真值校验】');
+  const V033_TRUTH = {
+    vagabond: {
+      maxHp: 142, maxStamina: 107, staminaRegen: 51.7, moveSpeed: 249, guardSpeed: 95,
+      attackSpeed: 1.033, attackPower: 1.174, reachMul: 1.037, arcMul: 1.024,
+      attackDistance: 104, heavyAttackDistance: 131, attackRange: 2.048, heavyAttackRange: 1.587,
+      sectorArea: 11076, heavySectorArea: 13617, damageReduction: 0.094, poise: 49,
+      riposteMul: 0.97, statusBuildup: 16.4, statusProcChance: 0.161
+    },
+    hero: {
+      maxHp: 138, maxStamina: 113, staminaRegen: 55.6, moveSpeed: 238, guardSpeed: 91,
+      attackSpeed: 0.989, attackPower: 1.206, reachMul: 1.039, arcMul: 1.036,
+      attackDistance: 104, heavyAttackDistance: 131, attackRange: 2.072, heavyAttackRange: 1.606,
+      sectorArea: 11205, heavySectorArea: 13780, damageReduction: 0.1, poise: 49,
+      riposteMul: 1.01, statusBuildup: 21.2, statusProcChance: 0.213
+    },
+    warrior: {
+      maxHp: 118, maxStamina: 103, staminaRegen: 52.9, moveSpeed: 257, guardSpeed: 98,
+      attackSpeed: 1.081, attackPower: 1.06, reachMul: 1.018, arcMul: 1,
+      attackDistance: 102, heavyAttackDistance: 128, attackRange: 2, heavyAttackRange: 1.55,
+      sectorArea: 10404, heavySectorArea: 12698, damageReduction: 0.082, poise: 43,
+      riposteMul: 0.99, statusBuildup: 19.8, statusProcChance: 0.197
+    },
+    bandit: {
+      maxHp: 110, maxStamina: 99, staminaRegen: 54.4, moveSpeed: 248, guardSpeed: 95,
+      attackSpeed: 1.054, attackPower: 0.994, reachMul: 1.002, arcMul: 0.994,
+      attackDistance: 100, heavyAttackDistance: 126, attackRange: 1.988, heavyAttackRange: 1.541,
+      sectorArea: 9940, heavySectorArea: 12232, damageReduction: 0.07, poise: 40,
+      riposteMul: 1.04, statusBuildup: 26.2, statusProcChance: 0.266
+    }
+  };
+  let parityOk = true;
+  for (const cid of Object.keys(V033_TRUTH)) {
+    const truth = V033_TRUTH[cid];
+    game.startRun('lothric', cid, 505);
+    const direct = S.Stats.computePlayerStats(S.CLASSES.get(cid).attrs);
+    const live = game.player.stats;
+    for (const k of Object.keys(truth)) {
+      if (direct[k] !== truth[k] || live[k] !== truth[k]) {
+        parityOk = false;
+        console.error(`    回归差异 [${cid}.${k}]: truth=${truth[k]}, direct=${direct[k]}, live=${live[k]}`);
+      }
+    }
+  }
+  assert(parityOk, '4 个出身（vagabond / hero / warrior / bandit）无道具时全部 20 项衍生数值与 v0.3.3 真值完全相等');
+
+  const defBlade = S.Content.get('default_blade');
+  const atkKeys = ['windup', 'active', 'recover', 'range', 'arc', 'dmg', 'poise', 'stam', 'step'];
+  const weaponParityOk = !!(defBlade && defBlade.moveset &&
+    atkKeys.every(k => defBlade.moveset.light[k] === S.ATTACKS.light[k] && defBlade.moveset.heavy[k] === S.ATTACKS.heavy[k]));
+  assert(weaponParityOk, 'default_blade 的 light / heavy moveset 与旧版 S.ATTACKS 逐字段完全相等');
+
+  /* 6. 事件 */
+  console.log('【6. S.Events 全事件触发与防泄漏校验】');
+  const CORE_EVENTS = [
+    'runStart', 'floorEnter', 'roomEnter', 'roomClear',
+    'enemyHit', 'enemyKill', 'bossKill',
+    'playerHurt', 'playerBlock', 'playerParry', 'playerRoll', 'riposte',
+    'itemGain', 'itemLose', 'activeUse', 'soulsGain', 'beforePlayerHurt'
+  ];
+  const evCaptured = Object.create(null);
+  for (const evName of CORE_EVENTS) {
+    S.Events.on(evName, (payload) => {
+      if (!evCaptured[evName]) evCaptured[evName] = [];
+      evCaptured[evName].push(payload);
+    }, 'global');
+  }
+
+  game.startRun('lothric', 'vagabond', 606);
+  clearKeys();
+  assert(evCaptured.runStart && evCaptured.runStart[0].seed === 606 && evCaptured.runStart[0].classId === 'vagabond',
+    'runStart 事件正常触发且参数完整');
+  assert(evCaptured.floorEnter && evCaptured.floorEnter[0].floor === 1 && evCaptured.floorEnter[0].fresh === true,
+    'floorEnter 事件正常触发且参数完整');
+
+  const adjRoom = W.startRoom.links[0];
+  game.player.x = adjRoom.cx;
+  game.player.y = adjRoom.cy;
+  game.player.invuln = 1;
+  frame(1, () => { game.player.invuln = 1; });
+  assert(evCaptured.roomEnter && evCaptured.roomEnter.some(p => p.room === adjRoom && p.firstVisit === true),
+    'roomEnter 事件正常触发且标记 firstVisit');
+
+  putPlayerIn(W.startRoom, 0, 0);
+  S.Input.pressed['Space'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(evCaptured.playerRoll && evCaptured.playerRoll.length >= 1, 'playerRoll 事件正常触发');
+
+  game.player.state = 'guard';
+  game.player.parryT = 0;
+  game.player.invuln = 0;
+  game.player.st = game.player.stMax;
+  game.player.face = 0;
+  game.player.takeDamage(20, game.player.x + 30, game.player.y, {});
+  assert(evCaptured.playerBlock && evCaptured.playerBlock.some(p => p.guardBreak === false),
+    'playerBlock（格挡分支）事件正常触发');
+  assert(evCaptured.playerHurt && evCaptured.playerHurt.some(p => p.blocked === true && p.dmg > 0),
+    'playerHurt 事件在格挡实际扣血时正常触发');
+  assert(evCaptured.beforePlayerHurt && evCaptured.beforePlayerHurt.length >= 1,
+    'beforePlayerHurt 前置钩子正常触发');
+
+  const evEnemy = game.enemies[0];
+  evEnemy.reset();
+  putPlayerIn(evEnemy.room, 0, 0);
+  game.player.x = evEnemy.x - 48;
+  game.player.y = evEnemy.y;
+  game.player.face = 0;
+  game.player.state = 'guard';
+  game.player.parryT = 0.2;
+  game.player.invuln = 0;
+  game.player.takeDamage(20, evEnemy.x, evEnemy.y, { source: evEnemy });
+  assert(evCaptured.playerParry && evCaptured.playerParry[0].source === evEnemy, 'playerParry 事件正常触发');
+  assert(evCaptured.soulsGain && evCaptured.soulsGain.some(p => p.source === 'parry' && p.amount === 5),
+    'soulsGain 事件正常触发');
+
+  evEnemy.hp = 500;
+  game.player.startRiposte(evEnemy);
+  frame(24, () => { game.player.invuln = 1; });
+  assert(evCaptured.riposte && evCaptured.riposte[0].target === evEnemy, 'riposte 事件正常触发');
+  assert(evCaptured.enemyHit && evCaptured.enemyHit.some(p => p.enemy === evEnemy && p.riposte === true),
+    'enemyHit 事件正常触发且包含 riposte 标记');
+
+  const normalRoom = game.enemies.find(e => e.room && e.room.type === 'normal').room;
+  killRoom(normalRoom);
+  assert(evCaptured.enemyKill && evCaptured.enemyKill.length >= 1, 'enemyKill 事件正常触发');
+  assert(evCaptured.roomClear && evCaptured.roomClear.some(p => p.room === normalRoom),
+    'roomClear 事件在普通战斗房清空时触发');
+
+  killCurrentBoss();
+  assert(evCaptured.bossKill && evCaptured.bossKill[0].boss === game.boss && evCaptured.bossKill[0].floor === 1,
+    'bossKill 事件正常触发');
+
+  game.run.addItem('debug_ember_orb');
+  game.useActiveItem();
+  game.run.removeItem('debug_ember_orb');
+  assert(evCaptured.itemGain && evCaptured.itemGain.some(p => p.id === 'debug_ember_orb'), 'itemGain 事件正常触发');
+  assert(evCaptured.activeUse && evCaptured.activeUse.some(p => p.id === 'debug_ember_orb'), 'activeUse 事件正常触发');
+  assert(evCaptured.itemLose && evCaptured.itemLose.some(p => p.id === 'debug_ember_orb'), 'itemLose 事件正常触发');
+  assert(CORE_EVENTS.every(name => evCaptured[name] && evCaptured[name].length > 0),
+    '全部 16 个核心事件 + beforePlayerHurt 均已在真实路径中触发且参数完整');
+
+  /* 监听器清理防泄漏检查 */
+  S.Events.on('roomClear', () => {}, 'item:leak_test');
+  S.Events.on('enemyKill', () => {});
+  game.startRun('lothric', 'vagabond', 607);
+  S.Events.offByTag('global');
+  assert(S.Events.listenerCount() === 1 && S.Events.listenerCount('roomClear') === 1 && S.Events.listenerCount('enemyKill') === 0,
+    'startRun 清理全部上一局残留监听器（仅保留新局的 run:core roomClear 监听）');
+
+  game.openClassSelect();
+  assert(S.Events.listenerCount() === 0, 'openClassSelect 清空全部监听器（listenerCount === 0）');
+
+  game.startRun('lothric', 'vagabond', 608);
+  game.run.addItem('cloud_sword');
+  assert(S.Events.listenerCount('beforePlayerHurt') === 1, '持有云剑时挂载 1 个 beforePlayerHurt 监听');
+  game.toTitle();
+  assert(S.Events.listenerCount() === 0, 'toTitle 清空全部监听器（listenerCount === 0）');
+
+  S.Events.on('runStart', () => {}, 'global');
+  S.Events.clear();
+  assert(S.Events.listenerCount() === 0, 'S.Events.clear() 清空含 global 在内的全部监听器');
+
+  /* 7. 云剑迁移 */
+  console.log('【7. 云剑迁移为被动道具】');
+  game.startRun('lothric', 'vagabond', 333);
+  clearKeys();
+  assert(W.item && W.item.type === 'item' && W.item.itemId === 'cloud_sword' && !W.item.taken,
+    '宝箱房抽到 cloud_sword 通用台座');
+  putPlayerIn(W.treasureRoom, 0, 0);
+  game.player.x = W.item.x;
+  game.player.y = W.item.y;
+  game.player.invuln = 1;
+  frame(2, () => { game.player.invuln = 1; });
+  assert(game.run.hasItem('cloud_sword') === true && game.cloudSword === true && W.item.taken === true,
+    '拾取宝箱台座后获得被动道具 cloud_sword 且兼容属性 game.cloudSword === true');
+
+  const csEnemy = game.enemies[0];
+  csEnemy.reset();
+  const csPlayer = game.player;
+  csPlayer.x = csEnemy.x - 56;
+  csPlayer.y = csEnemy.y;
+  csPlayer.face = 0;
+  csPlayer.state = 'attack';
+  csPlayer.t = 0.06;
+  csPlayer.attack = S.ATTACKS.light;
+  csPlayer.invuln = 0;
+  csPlayer.hp = csPlayer.hpMax;
+  const csHpBefore = csPlayer.hp;
+  csPlayer.takeDamage(25, csEnemy.x, csEnemy.y, { source: csEnemy });
+  assert(csPlayer.hp === csHpBefore && csEnemy.knockT > 0 && Math.abs(csEnemy.vx) + Math.abs(csEnemy.vy) > 0,
+    '云剑钩子格挡面前来袭近战并随机击飞敌人');
+
+  let csRenderOk = true;
+  try {
+    game.draw();
+    S.HUD.drawHUD(game.ctx, game);
+  } catch (e) {
+    csRenderOk = false;
+  }
+  assert(csRenderOk, '持有云剑时剑身青白光效与 HUD 正常绘制无报错');
+
+  killCurrentBoss();
+  game.descend('siofra');
+  assert(game.floor === 2 && game.run.hasItem('cloud_sword') === true && game.cloudSword === true,
+    '跨层进入第 2 层后云剑依然保留');
+
+  game.cloudSword = false;
+  assert(game.run.hasItem('cloud_sword') === false, 'game.cloudSword = false 兼容代理正确移除云剑');
+  game.cloudSword = true;
+  assert(game.run.hasItem('cloud_sword') === true, 'game.cloudSword = true 兼容代理正确给予云剑');
+
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+  let badCloudSwordRefs = [];
+  for (const jf of jsFiles) {
+    if (jf === 'game.js') continue;
+    const src = fs.readFileSync(path.join(ROOT, 'js', jf), 'utf8');
+    if (/\bcloudSword\b/.test(src)) badCloudSwordRefs.push(jf);
+  }
+  const gameJsSrc = fs.readFileSync(path.join(ROOT, 'js', 'game.js'), 'utf8');
+  const gameCloudMatches = gameJsSrc.match(/\bcloudSword\b/g) || [];
+  assert(badCloudSwordRefs.length === 0 && gameCloudMatches.length === 1,
+    '源码 js/*.js 中除 game.js 兼容代理外不再存在对 cloudSword 的直接读写');
+
+  /* 8. 主动道具 */
+  console.log('【8. 主动道具充能 / KeyQ 施放 / 调试隔离】');
+  const orbDef = S.Content.get('debug_ember_orb');
+  assert(orbDef && orbDef.tags.indexOf('debug') >= 0 && orbDef.pools.length === 0 &&
+    S.Pools.NAMES.every(pn => S.Pools.getPool(pn, { includeSeen: true, includeLocked: true }).every(e => e.id !== 'debug_ember_orb')),
+    'debug_ember_orb 带有 debug 标签且未进入任何正式道具池');
+
+  let activeUseCount = 0;
+  S.Events.on('activeUse', (p) => { if (p && p.id === 'debug_ember_orb') activeUseCount++; }, 'global');
+  game.startRun('lothric', 'vagabond', 444);
+  clearKeys();
+  assert(game.run.addItem('debug_ember_orb') === true && game.run.active &&
+    game.run.active.id === 'debug_ember_orb' && game.run.active.charge === 3,
+    '给予 debug_ember_orb 后默认满充能（3/3）');
+
+  game.player.hp = 50;
+  S.Input.pressed['KeyQ'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.active.charge === 0 && game.player.hp > 50 && activeUseCount === 1,
+    '按 KeyQ 施放主动道具后充能清零、回血生效并触发 activeUse');
+
+  assert(game.useActiveItem() === false && activeUseCount === 1, '充能未满时无法施放主动道具');
+  S.Events.emit('roomClear', { run: game.run });
+  assert(game.run.active.charge === 1, '清房 1 次主动充能 +1（1/3）');
+  S.Events.emit('roomClear', { run: game.run });
+  assert(game.run.active.charge === 2, '清房 2 次主动充能 +1（2/3）');
+  S.Events.emit('roomClear', { run: game.run });
+  assert(game.run.active.charge === 3, '清房 3 次主动充能满（3/3）');
+  S.Events.emit('roomClear', { run: game.run });
+  assert(game.run.active.charge === 3, '清房 4 次主动充能封顶在 3（不溢出）');
+  assert(game.useActiveItem() === true && game.run.active.charge === 0 && activeUseCount === 2,
+    '再次满充能调用 useActiveItem() 成功并清零');
+  S.Events.offByTag('global');
+
+  /* 9. 局状态序列化 */
+  console.log('【9. 局状态序列化与反序列化往返】');
+  const origRun = new S.Run({
+    seed: 424242,
+    classId: 'bandit',
+    souls: 350,
+    kills: 7,
+    time: 123.5,
+    route: ['lothric', 'siofra'],
+    floor: 2,
+    flags: { testFlag: true, step: 3 }
+  });
+  origRun.addItem('cloud_sword');
+  origRun.addItem('debug_ember_orb');
+  origRun.active.charge = 1;
+  origRun.addItem('default_blade');
+  origRun.addItem('test_debug_tonic');
+  origRun.addItem('test_debug_tonic');
+
+  const serializedJson = origRun.serialize();
+  S.Events.clearRun();
+  const restoredRun = S.Run.deserialize(serializedJson);
+
+  const fieldsMatch =
+    restoredRun.seed === 424242 &&
+    restoredRun.classId === 'bandit' &&
+    restoredRun.souls === 350 &&
+    restoredRun.kills === 7 &&
+    restoredRun.time === 123.5 &&
+    JSON.stringify(restoredRun.route) === JSON.stringify(['lothric', 'siofra']) &&
+    restoredRun.floor === 2 &&
+    JSON.stringify(restoredRun.passives) === JSON.stringify(origRun.passives) &&
+    restoredRun.active && restoredRun.active.id === 'debug_ember_orb' && restoredRun.active.charge === 1 &&
+    JSON.stringify(restoredRun.weapons) === JSON.stringify(origRun.weapons) &&
+    restoredRun.equippedWeapon === 'default_blade' &&
+    JSON.stringify(restoredRun.consumables) === JSON.stringify({ test_debug_tonic: 2 }) &&
+    JSON.stringify(restoredRun.seenItems) === JSON.stringify(origRun.seenItems) &&
+    JSON.stringify(restoredRun.flags) === JSON.stringify({ testFlag: true, step: 3 });
+  assert(fieldsMatch, 'S.Run serialize / deserialize 往返后全部 16 项字段（含非满充能 charge=1）完全一致');
+
+  S.Events.emit('roomClear', { run: restoredRun });
+  assert(restoredRun.active.charge === 2, '反序列化后清房充能仅 +1（无重复绑定 run:core 监听器）');
+  assert(S.Events.listenerCount('beforePlayerHurt') === 1, '反序列化后云剑仅绑定 1 次钩子');
+
+  const restoredTwice = S.Run.deserialize(restoredRun.serialize());
+  S.Events.emit('roomClear', { run: restoredTwice });
+  assert(restoredTwice.active.charge === 3, '连续二次反序列化仍不重复绑定监听器');
+
+  /* 回归：不经过 startRun 直接 deserialize 替换旧局时，自动清理旧道具钩子且保留 global 监听 */
+  game.startRun('lothric', 'vagabond', 909);
+  let globalKeptCalls = 0;
+  S.Events.on('runStart', () => { globalKeptCalls++; }, 'global');
+  game.run.addItem('cloud_sword');
+  assert(game.run.hasItem('cloud_sword') === true && S.Events.listenerCount('beforePlayerHurt') === 1,
+    '替换旧局前当前局持有 cloud_sword 且 beforePlayerHurt 监听数为 1');
+  const emptyRunJson = new S.Run({ seed: 2 }).serialize();
+  game.run = S.Run.deserialize(emptyRunJson);
+  S.Events.emit('runStart', { run: game.run });
+  assert(game.run.hasItem('cloud_sword') === false && S.Events.listenerCount('beforePlayerHurt') === 0 && globalKeptCalls === 1,
+    '不经 startRun 直接 S.Run.deserialize 替换为空局后清理旧道具钩子（listenerCount=0）且保留 global 监听');
+  S.Events.offByTag('global');
+
+  /* 10. 调试 API */
+  console.log('【10. 调试菜单 API（__SOULS_TEST__ 隔离模式）】');
+  game.startRun('lothric', 'vagabond', 888);
+  clearKeys();
+  S.Input.pressed['Backquote'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(S.Debug.open === false, '__SOULS_TEST__ 模式下按反引号键不会自动打开调试面板');
+
+  assert(S.Debug.give('cloud_sword') === true && game.run.hasItem('cloud_sword') === true, 'S.Debug.give 正常给予道具');
+  assert(S.Debug.remove('cloud_sword') === true && game.run.hasItem('cloud_sword') === false, 'S.Debug.remove 正常移除道具');
+  assert(S.Debug.give('debug_ember_orb') === true && game.run.active.id === 'debug_ember_orb', 'S.Debug.give 可给予主动道具');
+
+  const soulsBeforeDbg = game.souls;
+  S.Debug.souls(1000);
+  assert(game.souls === soulsBeforeDbg + 1000, 'S.Debug.souls(1000) 正常增加余魂');
+
+  game.player.hp = 10;
+  game.player.st = 5;
+  S.Debug.heal();
+  assert(game.player.hp === game.player.hpMax && game.player.st === game.player.stMax, 'S.Debug.heal() 回满生命与精力');
+
+  game.run.active.charge = 0;
+  assert(S.Debug.charge() === true && game.run.active.charge === 3, 'S.Debug.charge() 将主动道具充满');
+
+  S.Debug.tp('boss');
+  assert(game.currentRoom === W.bossRoom && !W.circleHitsWall(game.player.x, game.player.y, game.player.r) && W.gates.length === 0,
+    'S.Debug.tp("boss") 传送至 Boss 房且解除雾门');
+  S.Debug.tp('shop');
+  assert(game.currentRoom === W.shopRoom, 'S.Debug.tp("shop") 传送至商店');
+  S.Debug.tp('treasure');
+  assert(game.currentRoom === W.treasureRoom, 'S.Debug.tp("treasure") 传送至宝箱房');
+
+  const combatRoom = game.enemies.find(e => !e.dead && e.room).room;
+  putPlayerIn(combatRoom, 0, 0);
+  W.sealRoom(combatRoom);
+  game.sealedRoom = combatRoom;
+  const clearRes = S.Debug.clearRoom();
+  assert(clearRes && clearRes.enemies > 0 && !game.roomHasEnemies(combatRoom) && W.gates.length === 0,
+    'S.Debug.clearRoom() 清空当前房间敌人并解除雾门');
+
+  const hpExplain = S.Debug.mods('maxHp');
+  const allExplain = S.Debug.mods();
+  const contentAll = S.Debug.listContent();
+  assert(hpExplain && hpExplain.stat === 'maxHp' && Array.isArray(allExplain) && allExplain.length >= 18 &&
+    contentAll.some(c => c.id === 'cloud_sword') && contentAll.some(c => c.id === 'default_blade'),
+    'S.Debug.mods 与 S.Debug.listContent 返回完整数据');
+
+  S.Debug.seed(13579);
+  assert(game.seed === 13579 && game.run && game.run.seed === 13579, 'S.Debug.seed(13579) 以指定种子重开新局');
+
+  /* 清理测试尾部监听器，保持运行环境干净 */
+  S.Events.clearRun();
 
   console.log('\n结果：' + (failures === 0 ? '全部通过' : failures + ' 项失败'));
   process.exit(failures === 0 ? 0 : 1);

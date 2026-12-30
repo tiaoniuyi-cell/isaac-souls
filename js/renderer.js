@@ -1475,8 +1475,11 @@ S.Renderer = {
     if (game.endingAltar) {
       out.push({ x: game.endingAltar.x, y: game.endingAltar.y - 24, r: 420, warm: 1.0 });
     }
-    var item = S.World.item;
-    if (item && !item.taken) out.push({ x: item.x, y: item.y - 18, r: 210, warm: 0.25 });
+    var items = (S.World.items && S.World.items.length) ? S.World.items : (S.World.item ? [S.World.item] : []);
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it && !it.taken) out.push({ x: it.x, y: it.y - 18, r: 210, warm: it.type === 'souls' ? 0.55 : 0.25 });
+    }
     return out;
   },
 
@@ -1897,71 +1900,172 @@ S.Renderer = {
     ctx.restore();
   },
 
-  /* 宝箱房里的云剑 */
+  /* 宝箱房通用道具台座 / 云剑 / 余魂残渣 */
   drawItem: function (ctx, game) {
-    var it = S.World.item;
-    if (!it || it.taken) return;
+    var items = (S.World.items && S.World.items.length) ? S.World.items : (S.World.item ? [S.World.item] : []);
+    if (!items.length) return;
     var t = game.time;
-    var bob = Math.sin(t * 2.4) * 5;
-    var x = it.x;
-    var y = it.y + bob;
 
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    var grd = ctx.createRadialGradient(x, y - 18, 2, x, y - 18, 62);
-    grd.addColorStop(0, 'rgba(220,248,255,0.88)');
-    grd.addColorStop(0.42, 'rgba(128,208,255,0.40)');
-    grd.addColorStop(1, 'rgba(72,148,255,0)');
-    ctx.fillStyle = grd;
-    ctx.beginPath();
-    ctx.arc(x, y - 18, 62, 0, S.TAU);
-    ctx.fill();
-    ctx.restore();
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || it.taken) continue;
+      var bob = Math.sin(t * 2.4 + i) * 5;
+      var x = it.x;
+      var y = it.y + bob;
 
-    /* 悬浮雕纹云剑 */
-    ctx.save();
-    ctx.translate(x, y - 22);
-    ctx.rotate(-0.42 + Math.sin(t * 1.4) * 0.08);
-    var blade = ctx.createLinearGradient(0, -34, 0, 20);
-    blade.addColorStop(0, 'rgba(246,254,255,0.98)');
-    blade.addColorStop(0.55, 'rgba(176,228,255,0.96)');
-    blade.addColorStop(1, 'rgba(116,184,238,0.92)');
-    ctx.fillStyle = blade;
-    ctx.beginPath();
-    ctx.moveTo(0, -34);
-    ctx.lineTo(7.5, -10);
-    ctx.lineTo(4.5, 14);
-    ctx.lineTo(0, 19);
-    ctx.lineTo(-4.5, 14);
-    ctx.lineTo(-7.5, -10);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, -28);
-    ctx.lineTo(0, 14);
-    ctx.stroke();
+      if (it.itemId === 'cloud_sword' || it.type === 'cloudsword') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        var grd = ctx.createRadialGradient(x, y - 18, 2, x, y - 18, 62);
+        grd.addColorStop(0, 'rgba(220,248,255,0.88)');
+        grd.addColorStop(0.42, 'rgba(128,208,255,0.40)');
+        grd.addColorStop(1, 'rgba(72,148,255,0)');
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.arc(x, y - 18, 62, 0, S.TAU);
+        ctx.fill();
+        ctx.restore();
 
-    ctx.fillStyle = '#90adc8';
-    ctx.fillRect(-13, 17, 26, 4.5);
-    ctx.fillStyle = '#5a728c';
-    ctx.fillRect(-2.5, 21, 5, 13);
-    ctx.fillStyle = '#c4ddf2';
-    ctx.beginPath();
-    ctx.arc(0, 36, 3.8, 0, S.TAU);
-    ctx.fill();
-    ctx.restore();
+        /* 悬浮雕纹云剑 */
+        ctx.save();
+        ctx.translate(x, y - 22);
+        ctx.rotate(-0.42 + Math.sin(t * 1.4) * 0.08);
+        var blade = ctx.createLinearGradient(0, -34, 0, 20);
+        blade.addColorStop(0, 'rgba(246,254,255,0.98)');
+        blade.addColorStop(0.55, 'rgba(176,228,255,0.96)');
+        blade.addColorStop(1, 'rgba(116,184,238,0.92)');
+        ctx.fillStyle = blade;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.lineTo(7.5, -10);
+        ctx.lineTo(4.5, 14);
+        ctx.lineTo(0, 19);
+        ctx.lineTo(-4.5, 14);
+        ctx.lineTo(-7.5, -10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -28);
+        ctx.lineTo(0, 14);
+        ctx.stroke();
 
-    /* 地面奥术光环 */
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = 'rgba(160,224,255,' + (0.42 + Math.sin(t * 3) * 0.18) + ')';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
-    ctx.stroke();
-    ctx.restore();
+        ctx.fillStyle = '#90adc8';
+        ctx.fillRect(-13, 17, 26, 4.5);
+        ctx.fillStyle = '#5a728c';
+        ctx.fillRect(-2.5, 21, 5, 13);
+        ctx.fillStyle = '#c4ddf2';
+        ctx.beginPath();
+        ctx.arc(0, 36, 3.8, 0, S.TAU);
+        ctx.fill();
+        ctx.restore();
+
+        /* 地面奥术光环 */
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = 'rgba(160,224,255,' + (0.42 + Math.sin(t * 3) * 0.18) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
+        ctx.stroke();
+        ctx.restore();
+      } else if (it.type === 'souls') {
+        /* 池空兜底：金色余魂残渣光团台座 */
+        ctx.save();
+        ctx.fillStyle = 'rgba(28,24,18,0.86)';
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 26, 11, 0, 0, S.TAU);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(232,190,104,0.58)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        var sg = ctx.createRadialGradient(x, y - 18, 2, x, y - 18, 52);
+        sg.addColorStop(0, 'rgba(255,244,196,0.92)');
+        sg.addColorStop(0.45, 'rgba(244,186,86,0.45)');
+        sg.addColorStop(1, 'rgba(200,120,30,0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(x, y - 18, 52, 0, S.TAU);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255,232,162,0.96)';
+        ctx.beginPath();
+        ctx.arc(x, y - 18, 10 + Math.sin(t * 4) * 1.5, 0, S.TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,252,238,0.95)';
+        ctx.beginPath();
+        ctx.arc(x, y - 18, 5, 0, S.TAU);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(246,204,118,' + (0.45 + Math.sin(t * 3) * 0.2) + ')';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        /* 通用暗金雕花圣物台座 */
+        ctx.save();
+        ctx.fillStyle = 'rgba(20,18,24,0.90)';
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 28, 12, 0, 0, S.TAU);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(214,176,104,0.68)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#332c28';
+        ctx.fillRect(x - 14, it.y - 2, 28, 12);
+        ctx.strokeStyle = 'rgba(222,188,120,0.48)';
+        ctx.strokeRect(x - 14, it.y - 2, 28, 12);
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        var rg = ctx.createRadialGradient(x, y - 20, 2, x, y - 20, 56);
+        rg.addColorStop(0, 'rgba(255,236,184,0.88)');
+        rg.addColorStop(0.45, 'rgba(218,166,82,0.38)');
+        rg.addColorStop(1, 'rgba(160,104,36,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(x, y - 20, 56, 0, S.TAU);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(x, y - 22);
+        ctx.rotate(Math.sin(t * 1.6) * 0.10);
+        var gem = ctx.createLinearGradient(0, -18, 0, 18);
+        gem.addColorStop(0, '#fff4d4');
+        gem.addColorStop(0.5, '#e2b660');
+        gem.addColorStop(1, '#946824');
+        ctx.fillStyle = gem;
+        ctx.beginPath();
+        ctx.moveTo(0, -19);
+        ctx.lineTo(13, -2);
+        ctx.lineTo(0, 17);
+        ctx.lineTo(-13, -2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,245,216,0.85)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = 'rgba(232,194,116,' + (0.42 + Math.sin(t * 3) * 0.18) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   },
 
   /* 特殊房门内雕花铭牌 */
@@ -2127,7 +2231,7 @@ S.Renderer = {
   /* 玩家：按出身职业差异化渲染局内外观（流浪骑士 / 勇者 / 剑士 / 盗贼） */
   drawPlayer: function (ctx, p, game) {
     var sc = 1.26;
-    var hasCloud = !!(game && game.cloudSword);
+    var hasCloud = !!(game && game.run && game.run.hasItem('cloud_sword'));
     var cid = p.classId || (game && game.selectedClassId) || 'vagabond';
     if (cid !== 'vagabond' && cid !== 'hero' && cid !== 'warrior' && cid !== 'bandit') cid = 'vagabond';
 

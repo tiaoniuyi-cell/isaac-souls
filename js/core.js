@@ -4,9 +4,9 @@
  * ===================================================================== */
 var S = (window.S = window.S || {});
 
-S.VERSION = '0.3.3';
+S.VERSION = '0.4.0';
 S.VERSION_DATE = '2026-12-30';
-S.VERSION_TAG = 'Ashen Origins';
+S.VERSION_TAG = 'Relic Framework';
 S.versionLabel = function () { return 'v' + S.VERSION; };
 
 S.SERIF = '"Palatino Linotype", "Baskerville Old Face", "Book Antiqua", "Garamond", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "Songti SC", "FangSong", "STSong", serif';
@@ -63,6 +63,121 @@ S.mulberry32 = function (a) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 };
+
+/* 带种子的命名随机数流（按用途隔离：map / loot / combat 等互不干扰） */
+S.RNG = (function () {
+  function fnv1a(str) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function avalanche(x) {
+    x = x >>> 0;
+    x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+    x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+    x = (x ^ (x >>> 16)) >>> 0;
+    return x >>> 0;
+  }
+
+  function deriveSeed(baseSeed, name, salt) {
+    var label = 'S.RNG:' + String(name || 'default') + (salt !== undefined && salt !== null ? ':' + String(salt) : '');
+    var nameHash = fnv1a(label);
+    return avalanche((baseSeed >>> 0) ^ nameHash);
+  }
+
+  function makeStream(name, streamSeed) {
+    var next = S.mulberry32(streamSeed >>> 0);
+    return {
+      name: String(name || 'default'),
+      seed: streamSeed >>> 0,
+      float: function () {
+        return next();
+      },
+      range: function (a, b) {
+        if (b === undefined) { b = a; a = 0; }
+        return a + next() * (b - a);
+      },
+      int: function (a, b) {
+        var lo = Math.ceil(Math.min(a, b));
+        var hi = Math.floor(Math.max(a, b));
+        return Math.floor(lo + next() * (hi - lo + 1));
+      },
+      chance: function (p) {
+        return next() < p;
+      },
+      pick: function (arr) {
+        if (!arr || !arr.length) return undefined;
+        return arr[Math.floor(next() * arr.length)];
+      },
+      shuffle: function (arr) {
+        var out = arr ? arr.slice() : [];
+        for (var i = out.length - 1; i > 0; i--) {
+          var j = Math.floor(next() * (i + 1));
+          var t = out[i];
+          out[i] = out[j];
+          out[j] = t;
+        }
+        return out;
+      }
+    };
+  }
+
+  var rng = {
+    seed: 1,
+    streams: Object.create(null),
+
+    normalizeSeed: function (seed) {
+      if (seed === undefined || seed === null || seed === '') {
+        var r = (Date.now() ^ ((Math.random() * 0x100000000) >>> 0)) >>> 0;
+        return r === 0 ? 1 : r;
+      }
+      if (typeof seed === 'number') {
+        if (!isFinite(seed)) return this.normalizeSeed(null);
+        return seed >>> 0;
+      }
+      var str = String(seed).trim();
+      if (str === '') return this.normalizeSeed(null);
+      if (/^-?\d+$/.test(str)) {
+        var n = Number(str);
+        if (isFinite(n)) return n >>> 0;
+      }
+      return fnv1a(str);
+    },
+
+    setSeed: function (seed) {
+      this.seed = this.normalizeSeed(seed);
+      this.streams = Object.create(null);
+      this.stream('map');
+      this.stream('loot');
+      this.stream('combat');
+      return this.seed;
+    },
+
+    getSeed: function () {
+      return this.seed;
+    },
+
+    stream: function (name) {
+      var key = String(name || 'default');
+      if (!this.streams[key]) {
+        this.streams[key] = makeStream(key, deriveSeed(this.seed, key));
+      }
+      return this.streams[key];
+    },
+
+    derive: function (name, salt) {
+      var key = String(name || 'default');
+      return makeStream(key, deriveSeed(this.seed, key, salt));
+    }
+  };
+
+  rng.setSeed();
+  return rng;
+})();
 
 /* ------------------------------ 音效 ------------------------------ */
 S.Audio = {

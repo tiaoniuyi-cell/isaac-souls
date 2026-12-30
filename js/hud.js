@@ -21,8 +21,8 @@ S.HUD = {
 
   HUD_PORTRAIT_RECT: { x: 22, y: 20, w: 78, h: 80 },
   STATUS_TOGGLE_BTN: { x: 109, y: 84, w: 112, h: 26 },
-  STATUS_PANEL_RECT: { x: 220, y: 105, w: 840, h: 510 },
-  STATUS_CLOSE_BTN: { x: 1012, y: 117, w: 32, h: 32 },
+  STATUS_PANEL_RECT: { x: 160, y: 80, w: 960, h: 560 },
+  STATUS_CLOSE_BTN: { x: 1076, y: 92, w: 32, h: 32 },
 
   _attrMeta: function (key) {
     var fallback = {
@@ -189,7 +189,8 @@ S.HUD = {
     ctx.textAlign = 'left';
 
     /* 云剑状态提示（位于属性按钮右侧，与精力条齐平互不遮挡） */
-    if (game.cloudSword) {
+    var hasCloud = !!(game && game.run && game.run.hasItem('cloud_sword'));
+    if (hasCloud) {
       var csX = sb.x + sb.w + 14;
       var csY = sb.y + sb.h / 2;
       ctx.fillStyle = 'rgba(162,226,255,0.92)';
@@ -203,6 +204,29 @@ S.HUD = {
       ctx.font = '600 14px ' + S.UI_FONT;
       ctx.fillStyle = 'rgba(168,224,255,0.90)';
       ctx.fillText('云剑 · 出刀格挡来袭', csX + 11, csY + 5);
+    }
+
+    /* 主动道具槽位（仅在持有主动道具时于左上角展示 [Q] 槽位，未持有时保持与 v0.3.3 一致） */
+    if (game.run && game.run.active && game.run.active.id) {
+      var act = game.run.active;
+      var actDef = S.Content ? S.Content.get(act.id) : null;
+      var actName = (actDef && actDef.name && actDef.name.zh) ? actDef.name.zh : act.id;
+      var actMax = (actDef && actDef.charge !== undefined) ? actDef.charge : 0;
+      var actCharge = Math.min(actMax, Math.max(0, act.charge || 0));
+      var actReady = actCharge >= actMax;
+      var actLabel = '[Q] ' + actName + ' (' + actCharge + '/' + actMax + ')';
+      ctx.font = '600 13px ' + S.UI_FONT;
+      var aw = Math.max(180, Math.ceil(ctx.measureText(actLabel).width) + 24);
+      var ax = 22, ay = 114, ah = 28;
+      S.drawFiligreeFrame(ctx, ax, ay, aw, ah, {
+        bg: actReady ? 'rgba(34,24,14,0.86)' : 'rgba(6,7,10,0.74)',
+        border: actReady ? 'rgba(255,196,104,0.82)' : 'rgba(182,166,134,0.38)',
+        corner: actReady ? '#ffe2a6' : 'rgba(196,178,136,0.58)',
+        diamond: 2.2,
+        r: 4
+      });
+      ctx.fillStyle = actReady ? '#ffe8b8' : 'rgba(216,204,178,0.86)';
+      ctx.fillText(actLabel, ax + 12, ay + 19);
     }
 
     /* 右上角：余魂计数 + 当前层数与魂系区域名 */
@@ -592,6 +616,12 @@ S.HUD = {
         ctx.font = '13px ' + S.UI_FONT;
         ctx.fillStyle = 'rgba(170,158,136,0.58)';
         ctx.fillText('当前版本 ' + S.versionLabel() + (S.VERSION_DATE ? '（' + S.VERSION_DATE + '）' : ''), S.W / 2, S.H / 2 + 78);
+      }
+      if (game.seed !== undefined && game.seed !== null) {
+        ctx.textAlign = 'right';
+        ctx.font = '13px ' + S.UI_FONT;
+        ctx.fillStyle = 'rgba(196,178,144,0.72)';
+        ctx.fillText('种子 #' + (game.seed >>> 0), S.W / 2 + 262, S.H / 2 - 82);
       }
       ctx.restore();
       ctx.textAlign = 'left';
@@ -1133,6 +1163,14 @@ S.HUD = {
     ctx.fillStyle = '#ead8b4';
     S.spacedText(ctx, '角 色 状 态 · STATUS', pr.x + pr.w / 2, pr.y + 38, 5);
 
+    if (game.seed !== undefined && game.seed !== null) {
+      ctx.textAlign = 'left';
+      ctx.font = '13px ' + S.UI_FONT;
+      ctx.fillStyle = 'rgba(196,178,144,0.72)';
+      ctx.fillText('种子 #' + (game.seed >>> 0), pr.x + 26, pr.y + 35);
+      ctx.textAlign = 'center';
+    }
+
     var closeB = this.STATUS_CLOSE_BTN;
     var mx = S.Input.mouse.x, my = S.Input.mouse.y;
     var clHover = mx >= closeB.x && mx <= closeB.x + closeB.w && my >= closeB.y && my <= closeB.y + closeB.h;
@@ -1154,47 +1192,47 @@ S.HUD = {
     ctx.lineTo(pr.x + pr.w - 24, pr.y + 54);
     ctx.stroke();
 
-    /* 左栏：出身立绘 + 巡礼信息 + 5 大核心属性点数 */
-    var lx = pr.x + 28, ly = pr.y + 72;
+    /* 左栏：出身立绘 + 巡礼信息 + 5 大核心属性点数 + 已持有道具 */
+    var lx = pr.x + 28, ly = pr.y + 68;
     if (S.Renderer && S.Renderer.drawClassPortrait) {
-      S.Renderer.drawClassPortrait(ctx, classId, lx, ly, 128, 134, true, game.time);
+      S.Renderer.drawClassPortrait(ctx, classId, lx, ly, 114, 120, true, game.time);
     }
 
     ctx.textAlign = 'left';
     ctx.font = '600 22px ' + S.SERIF;
     ctx.fillStyle = '#f0dec0';
-    ctx.fillText(className, lx + 144, ly + 24);
+    ctx.fillText(className, lx + 130, ly + 22);
     ctx.font = '600 11px ' + S.SERIF;
     ctx.fillStyle = 'rgba(204,184,144,0.78)';
-    ctx.fillText(classEn + (classTag ? ' · ' + classTag : ''), lx + 144, ly + 44);
+    ctx.fillText(classEn + (classTag ? ' · ' + classTag : ''), lx + 130, ly + 42);
 
     ctx.font = '14px ' + S.UI_FONT;
     ctx.fillStyle = '#d4c6a8';
-    ctx.fillText('所在：' + S.Biomes.floorTag(game.biomeId, game.floor), lx + 144, ly + 74);
-    ctx.fillText('余魂：' + game.souls + '   击杀：' + game.kills, lx + 144, ly + 98);
-    ctx.fillText('用时：' + game.formatTime(game.time), lx + 144, ly + 122);
+    ctx.fillText('所在：' + S.Biomes.floorTag(game.biomeId, game.floor), lx + 130, ly + 70);
+    ctx.fillText('余魂：' + game.souls + '   击杀：' + game.kills, lx + 130, ly + 93);
+    ctx.fillText('用时：' + game.formatTime(game.time), lx + 130, ly + 116);
 
     ctx.font = '600 15px ' + S.SERIF;
     ctx.fillStyle = '#dfca9f';
-    ctx.fillText('核心属性点数（ATTRIBUTES）', lx, ly + 164);
+    ctx.fillText('核心属性点数（ATTRIBUTES）', lx, ly + 146);
 
     for (var i = 0; i < attrOrder.length; i++) {
       var ak = attrOrder[i];
       var meta = this._attrMeta(ak);
       var val = attrs[ak] || 10;
-      var ay = ly + 194 + i * 44;
+      var ay = ly + 174 + i * 38;
 
       ctx.textAlign = 'left';
-      ctx.font = '600 15px ' + S.UI_FONT;
+      ctx.font = '600 14px ' + S.UI_FONT;
       ctx.fillStyle = '#e8dac0';
       ctx.fillText(meta.zh + ' ' + meta.short, lx, ay);
 
       ctx.textAlign = 'right';
-      ctx.font = '600 17px ' + S.SERIF;
+      ctx.font = '600 16px ' + S.SERIF;
       ctx.fillStyle = '#ffebc2';
-      ctx.fillText(String(val), lx + 340, ay);
+      ctx.fillText(String(val), lx + 356, ay);
 
-      var bbx = lx + 110, bbw = 190, bbh = 8, bby = ay - 9;
+      var bbx = lx + 106, bbw = 212, bbh = 7, bby = ay - 8;
       ctx.fillStyle = 'rgba(255,255,255,0.08)';
       S.roundRect(ctx, bbx, bby, bbw, bbh, 3);
       ctx.fill();
@@ -1203,56 +1241,136 @@ S.HUD = {
       ctx.fill();
 
       ctx.textAlign = 'left';
-      ctx.font = '12px ' + S.UI_FONT;
+      ctx.font = '11px ' + S.UI_FONT;
       ctx.fillStyle = 'rgba(176,164,142,0.72)';
-      ctx.fillText(meta.desc, lx, ay + 16);
+      ctx.fillText(meta.desc, lx, ay + 14);
     }
 
-    /* 中缝分隔线 */
-    var divX = pr.x + 402;
-    ctx.strokeStyle = 'rgba(206,184,136,0.22)';
+    /* 已持有道具（ITEMS） */
+    var itemsY = ly + 372;
+    ctx.strokeStyle = 'rgba(206,184,136,0.18)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(divX, pr.y + 70);
-    ctx.lineTo(divX, pr.y + pr.h - 46);
+    ctx.moveTo(lx, itemsY - 14);
+    ctx.lineTo(lx + 362, itemsY - 14);
     ctx.stroke();
 
-    /* 右栏：全部实时衍生属性 */
-    var rx = divX + 26, rw = pr.x + pr.w - 28 - rx;
     ctx.textAlign = 'left';
     ctx.font = '600 15px ' + S.SERIF;
     ctx.fillStyle = '#dfca9f';
-    ctx.fillText('实时衍生面板（DERIVED STATS）', rx, ly + 18);
+    ctx.fillText('已持有道具（ITEMS）', lx, itemsY + 4);
 
-    var lightBase = S.ATTACKS && S.ATTACKS.light ? S.ATTACKS.light : { dmg: 24, range: 100, arc: 2.0 };
-    var heavyBase = S.ATTACKS && S.ATTACKS.heavy ? S.ATTACKS.heavy : { dmg: 50, range: 126, arc: 1.55 };
+    var heldLines = [];
+    var run = game.run || null;
+    if (run) {
+      if (Array.isArray(run.passives)) {
+        for (var pi = 0; pi < run.passives.length; pi++) {
+          var ps = run.passives[pi];
+          var pDef = S.Content ? S.Content.get(ps.id) : null;
+          var pName = (pDef && pDef.name && pDef.name.zh) ? pDef.name.zh : ps.id;
+          heldLines.push({
+            label: '[被动] ' + pName + (ps.count > 1 ? ' ×' + ps.count : ''),
+            color: '#9ad6ff'
+          });
+        }
+      }
+      if (run.active && run.active.id) {
+        var aDef = S.Content ? S.Content.get(run.active.id) : null;
+        var aName = (aDef && aDef.name && aDef.name.zh) ? aDef.name.zh : run.active.id;
+        var aMax = (aDef && aDef.charge !== undefined) ? aDef.charge : 0;
+        heldLines.push({
+          label: '[主动] ' + aName + ' (' + (run.active.charge || 0) + '/' + aMax + ')',
+          color: '#ffd68e'
+        });
+      }
+      if (Array.isArray(run.weapons)) {
+        for (var wi = 0; wi < run.weapons.length; wi++) {
+          var wid = run.weapons[wi];
+          var wDef = S.Content ? S.Content.get(wid) : null;
+          var wName = (wDef && wDef.name && wDef.name.zh) ? wDef.name.zh : wid;
+          heldLines.push({
+            label: '[武器] ' + wName + (run.equippedWeapon === wid ? '（已装备）' : ''),
+            color: '#e8d4b0'
+          });
+        }
+      }
+      if (run.consumables) {
+        for (var cid in run.consumables) {
+          if (!Object.prototype.hasOwnProperty.call(run.consumables, cid) || !(run.consumables[cid] > 0)) continue;
+          var cDef = S.Content ? S.Content.get(cid) : null;
+          var cName = (cDef && cDef.name && cDef.name.zh) ? cDef.name.zh : cid;
+          heldLines.push({
+            label: '[消耗] ' + cName + ' ×' + run.consumables[cid],
+            color: '#b6dfaa'
+          });
+        }
+      }
+    }
+
+    ctx.font = '13px ' + S.UI_FONT;
+    if (!heldLines.length) {
+      ctx.fillStyle = 'rgba(176,164,142,0.64)';
+      ctx.fillText('无', lx, itemsY + 26);
+    } else {
+      var maxShow = Math.min(4, heldLines.length);
+      for (var hi = 0; hi < maxShow; hi++) {
+        ctx.fillStyle = heldLines[hi].color;
+        var textLine = (hi === maxShow - 1 && heldLines.length > maxShow)
+          ? heldLines[hi].label + ' 等共 ' + heldLines.length + ' 项'
+          : heldLines[hi].label;
+        ctx.fillText(textLine, lx, itemsY + 25 + hi * 19);
+      }
+    }
+
+    /* 中缝分隔线 */
+    var divX = pr.x + 412;
+    ctx.strokeStyle = 'rgba(206,184,136,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(divX, pr.y + 68);
+    ctx.lineTo(divX, pr.y + pr.h - 42);
+    ctx.stroke();
+
+    /* 右栏：全部实时衍生属性（含武器动作缩放与 S.Mods.explain 道具加成来源摘要） */
+    var rx = divX + 24, rw = pr.x + pr.w - 28 - rx;
+    ctx.textAlign = 'left';
+    ctx.font = '600 15px ' + S.SERIF;
+    ctx.fillStyle = '#dfca9f';
+    ctx.fillText('实时衍生面板（DERIVED STATS）', rx, ly + 16);
+
+    var moveset = (p.getMoveset && p.getMoveset()) ? p.getMoveset() : S.ATTACKS;
+    var lightBase = (moveset && moveset.light) ? moveset.light : { dmg: 24, range: 100, arc: 2.0 };
+    var heavyBase = (moveset && moveset.heavy) ? moveset.heavy : { dmg: 50, range: 126, arc: 1.55 };
     var lightDmg = Math.round(lightBase.dmg * stats.attackPower);
     var heavyDmg = Math.round(heavyBase.dmg * stats.attackPower);
-    var heavyDist = Math.round(heavyBase.range * (stats.reachMul || (stats.attackDistance / 100)));
-    var heavyArc = +(heavyBase.arc * (stats.arcMul || (stats.attackRange / 2.0))).toFixed(2);
+    var lightDist = Math.round(stats.attackDistance * (lightBase.range / 100));
+    var heavyDist = Math.round(stats.heavyAttackDistance * (heavyBase.range / 126));
+    var lightArc = +(stats.attackRange * (lightBase.arc / 2.0)).toFixed(2);
+    var heavyArc = +(stats.heavyAttackRange * (heavyBase.arc / 1.55)).toFixed(2);
+    var lightArea = Math.round(0.5 * lightDist * lightDist * lightArc);
     var heavyArea = Math.round(0.5 * heavyDist * heavyDist * heavyArc);
-    var guardSpd = Math.round(stats.moveSpeed * 0.383);
+    var guardSpd = stats.guardSpeed !== undefined ? stats.guardSpeed : Math.round(stats.moveSpeed * 0.383);
 
     var rows = [
-      ['生命值 (HP)', Math.ceil(p.hp) + ' / ' + p.hpMax],
-      ['精力 / 回复', Math.round(p.st) + ' / ' + p.stMax + '（' + stats.staminaRegen.toFixed(1) + ' /s）'],
-      ['移动速度', stats.moveSpeed + ' px/s（举盾 ' + guardSpd + '）'],
-      ['攻击速度', stats.attackSpeed.toFixed(3) + 'x'],
-      ['攻击倍率 / 伤害', stats.attackPower.toFixed(3) + 'x（轻 ' + lightDmg + ' / 重 ' + heavyDmg + '）'],
-      ['攻击距离', '轻 ' + stats.attackDistance + ' px / 重 ' + heavyDist + ' px'],
-      ['扇区张角与面积', '轻 ' + stats.attackRange.toFixed(2) + ' rad（' + stats.sectorArea + ' px²）'],
-      ['重击扇区', heavyArc.toFixed(2) + ' rad（' + heavyArea + ' px²）'],
-      ['伤害减免', (stats.damageReduction * 100).toFixed(1) + '%'],
-      ['强韧度 (Poise)', stats.poise + '（硬直 ' + (p.hurtDur ? p.hurtDur.toFixed(2) : '0.36') + 's）'],
-      ['处决倍率', (stats.riposteMul || 1).toFixed(3) + 'x'],
-      ['感应积蓄 / 触发率', stats.statusBuildup.toFixed(1) + ' / ' + (stats.statusProcChance * 100).toFixed(1) + '% [未激活]', '#cba0ee']
+      ['生命值 (HP)', Math.ceil(p.hp) + ' / ' + p.hpMax, null, 'maxHp'],
+      ['精力 / 回复', Math.round(p.st) + ' / ' + p.stMax + '（' + stats.staminaRegen.toFixed(1) + ' /s）', null, 'maxStamina'],
+      ['移动速度', stats.moveSpeed + ' px/s（举盾 ' + guardSpd + '）', null, 'moveSpeed'],
+      ['攻击速度', stats.attackSpeed.toFixed(3) + 'x', null, 'attackSpeed'],
+      ['攻击倍率 / 伤害', stats.attackPower.toFixed(3) + 'x（轻 ' + lightDmg + ' / 重 ' + heavyDmg + '）', null, 'attackPower'],
+      ['攻击距离', '轻 ' + lightDist + ' px / 重 ' + heavyDist + ' px', null, 'attackDistance'],
+      ['扇区张角与面积', '轻 ' + lightArc.toFixed(2) + ' rad（' + lightArea + ' px²）', null, 'attackRange'],
+      ['重击扇区', heavyArc.toFixed(2) + ' rad（' + heavyArea + ' px²）', null, 'heavyAttackRange'],
+      ['伤害减免', (stats.damageReduction * 100).toFixed(1) + '%', null, 'damageReduction'],
+      ['强韧度 (Poise)', stats.poise + '（硬直 ' + (p.hurtDur ? p.hurtDur.toFixed(2) : '0.36') + 's）', null, 'poise'],
+      ['处决倍率', (stats.riposteMul || 1).toFixed(3) + 'x', null, 'riposteMul'],
+      ['感应积蓄 / 触发率', stats.statusBuildup.toFixed(1) + ' / ' + (stats.statusProcChance * 100).toFixed(1) + '% [未激活]', '#cba0ee', 'statusBuildup']
     ];
 
     for (var ri = 0; ri < rows.length; ri++) {
       var row = rows[ri];
-      var ry2 = ly + 48 + ri * 31;
+      var ry2 = ly + 46 + ri * 34;
       if (ri % 2 === 0) {
         ctx.fillStyle = 'rgba(255,255,255,0.03)';
-        ctx.fillRect(rx - 6, ry2 - 17, rw + 12, 26);
+        ctx.fillRect(rx - 6, ry2 - 17, rw + 12, 27);
       }
       ctx.textAlign = 'left';
       ctx.font = '14px ' + S.UI_FONT;
@@ -1263,6 +1381,26 @@ S.HUD = {
       ctx.font = '600 14px ' + S.SERIF;
       ctx.fillStyle = row[2] || '#f0e2c4';
       ctx.fillText(row[1], rx + rw, ry2);
+
+      if (row[3] && S.Mods && S.Mods.explain) {
+        var exp = S.Mods.explain(row[3], run || undefined);
+        if (exp && (exp.entries.length > 0 || exp.delta !== 0)) {
+          var valW = ctx.measureText(row[1]).width;
+          var sign = exp.delta > 0 ? '+' : '';
+          var deltaTxt = row[3] === 'damageReduction'
+            ? (sign + (exp.delta * 100).toFixed(1) + '%')
+            : (sign + (Math.abs(exp.delta) < 1 ? Number(exp.delta.toFixed(3)) : Math.round(exp.delta)));
+          var srcs = [];
+          for (var ei = 0; ei < exp.entries.length; ei++) {
+            var sn = exp.entries[ei].source;
+            if (sn && srcs.indexOf(sn) < 0) srcs.push(sn);
+          }
+          var modNote = '[' + deltaTxt + (srcs.length ? ' ' + srcs.join('·') : '') + ']';
+          ctx.font = '11px ' + S.UI_FONT;
+          ctx.fillStyle = exp.delta >= 0 ? 'rgba(136,212,255,0.88)' : 'rgba(244,142,118,0.88)';
+          ctx.fillText(modNote, rx + rw - valW - 8, ry2);
+        }
+      }
     }
 
     /* 底部关闭提示 */

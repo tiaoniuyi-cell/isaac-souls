@@ -13,9 +13,14 @@ S.Game = {
   boss: null,
   projectiles: [],
   hazards: [],
-  souls: 0,
-  kills: 0,
-  time: 0,
+  run: null,
+  _souls: 0,
+  _kills: 0,
+  _time: 0,
+  _seed: 0,
+  _floor: 1,
+  _route: [],
+  pendingSeed: null,
   hitstop: 0,
   hitstopBuf: null,
   hurtFlash: 0,
@@ -30,10 +35,8 @@ S.Game = {
   bossDefeated: false,
   currentRoom: null,
   sealedRoom: null,
-  floor: 1,
   biomeId: 'lothric',
   isSecret: false,
-  route: [],
   portals: [],
   stairs: null,
   endingAltar: null,
@@ -50,7 +53,6 @@ S.Game = {
   statusOpen: false,
   victoryT: 0,
   stairT: 0,
-  cloudSword: false,
   deadT: 0,
   emberT: 0,
   lastTs: 0,
@@ -64,9 +66,33 @@ S.Game = {
     return S.World.bounds;
   },
 
+  readUrlSeed: function () {
+    try {
+      if (typeof window === 'undefined' || !window.location || !window.location.search) return null;
+      var search = String(window.location.search);
+      if (!search || search.length <= 1) return null;
+      if (typeof URLSearchParams === 'function') {
+        var sp = new URLSearchParams(search);
+        if (!sp.has('seed')) return null;
+        var val = sp.get('seed');
+        if (val === null) return null;
+        val = val.trim();
+        return val === '' ? null : val;
+      }
+      var m = search.match(/[?&]seed=([^&]*)/i);
+      if (!m) return null;
+      var raw = decodeURIComponent(m[1].replace(/\+/g, ' ')).trim();
+      return raw === '' ? null : raw;
+    } catch (e) {
+      return null;
+    }
+  },
+
   init: function (canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    this.pendingSeed = this.readUrlSeed();
+    this.seed = (S.RNG && S.RNG.getSeed) ? S.RNG.getSeed() : 0;
     S.Input.init(canvas);
     this.biomeId = S.Biomes.START_ID;
     this.floor = 1;
@@ -125,6 +151,7 @@ S.Game = {
    *  主流程与分支切换
    * ================================================================== */
   openClassSelect: function () {
+    if (S.Events && S.Events.clear) S.Events.clear();
     var order = (S.CLASSES && S.CLASSES.ORDER) || ['vagabond', 'hero', 'warrior', 'bandit'];
     var cls = S.CLASSES && S.CLASSES.get ? S.CLASSES.get(this.selectedClassId) : null;
     this.selectedClassId = cls ? cls.id : (this.selectedClassId || order[0]);
@@ -146,22 +173,51 @@ S.Game = {
     S.Audio.ui();
   },
 
-  startRun: function (startBiomeId, classId) {
+  startRun: function (startBiomeId, classId, seed) {
+    if (S.Events && S.Events.clearRun) S.Events.clearRun();
     var b = S.Biomes.get(startBiomeId || S.Biomes.START_ID);
     var cls = S.CLASSES && S.CLASSES.get ? S.CLASSES.get(classId || this.selectedClassId) : null;
     this.selectedClassId = cls ? cls.id : (classId || this.selectedClassId || 'vagabond');
+    var hasArgSeed = seed !== undefined && seed !== null && seed !== '';
+    var hasPending = this.pendingSeed !== undefined && this.pendingSeed !== null && this.pendingSeed !== '';
+    var resolvedSeed = hasArgSeed ? seed : (hasPending ? this.pendingSeed : undefined);
+    if (!hasArgSeed && hasPending) this.pendingSeed = null;
+    var runSeed = (S.RNG && S.RNG.setSeed) ? S.RNG.setSeed(resolvedSeed) : 0;
+    var runFloor = b.isSecret ? 4 : b.tier;
+    var baseAttrs = cls ? cls.attrs : { vigor: 10, endurance: 10, strength: 10, dexterity: 10, arcane: 10 };
+
+    this._souls = 0;
+    this._kills = 0;
+    this._time = 0;
+    this.run = S.Run ? new S.Run({
+      seed: runSeed,
+      classId: this.selectedClassId,
+      baseAttrs: baseAttrs,
+      route: [b.id],
+      floor: runFloor
+    }) : null;
+
     this.statusOpen = false;
     this.player = null;
+    this.seed = runSeed;
     this.souls = 0;
     this.kills = 0;
     this.time = 0;
     this.biomeId = b.id;
-    this.floor = b.isSecret ? 4 : b.tier;
+    this.floor = runFloor;
     this.isSecret = !!b.isSecret;
     this.route = [b.id];
     this.ending = null;
-    this.cloudSword = false;
     this.enterFloor(true, b.id);
+    if (S.Events) {
+      S.Events.emit('runStart', {
+        run: this.run,
+        seed: this.seed,
+        classId: this.selectedClassId,
+        biomeId: this.biomeId,
+        floor: this.floor
+      });
+    }
     this.msg('穿过石室 · 寻访王座厅讨伐灰烬之王', 'normal', 4.6);
     S.Audio.rest();
   },
@@ -229,6 +285,7 @@ S.Game = {
       p0.flash = 0;
       p0.hurtFlash = 0;
       p0.st = p0.stMax;
+      if (p0.recalcStats) p0.recalcStats();
       p0.hp = Math.min(p0.hp, p0.hpMax);
     }
 
@@ -266,6 +323,15 @@ S.Game = {
     S.Camera.snap(this.player.x, this.player.y, this.bounds());
 
     this.showBanner(b.name, b.en, b.palette.bannerColor, b.palette.bannerGlow, 3.6);
+    if (S.Events) {
+      S.Events.emit('floorEnter', {
+        run: this.run,
+        floor: this.floor,
+        biomeId: this.biomeId,
+        isSecret: this.isSecret,
+        fresh: !!fresh
+      });
+    }
   },
 
   showBanner: function (title, sub, color, glow, dur) {
@@ -328,11 +394,57 @@ S.Game = {
     else if (room.type === 'boss' && !this.bossDefeated) this.msg(room.name || '王座厅', 'area', 2.2);
   },
 
+  addSouls: function (amount, source) {
+    var amt = Number(amount) || 0;
+    if (!isFinite(amt) || amt <= 0) return this.souls;
+    this.souls += amt;
+    if (S.Events) {
+      S.Events.emit('soulsGain', {
+        run: this.run,
+        amount: amt,
+        total: this.souls,
+        source: source || 'unknown'
+      });
+    }
+    return this.souls;
+  },
+
+  useActiveItem: function () {
+    if (!this.run || !this.player || !this.player.alive || this.state !== 'play') return false;
+    return this.run.useActive({
+      run: this.run,
+      game: this,
+      player: this.player,
+      world: S.World
+    });
+  },
+
   onEnemyKilled: function (e) {
-    this.souls += e.souls;
+    this.addSouls(e.souls, 'enemy');
     this.kills++;
     this.addFloater(e.x, e.y - 26, '+' + e.souls + ' 魂', 'rgba(244,218,154,0.95)');
     S.Camera.shake(3, 0.18);
+    if (S.Events) {
+      S.Events.emit('enemyKill', {
+        run: this.run,
+        enemy: e,
+        souls: e.souls,
+        x: e.x,
+        y: e.y
+      });
+    }
+    var room = e.room;
+    if (room && room.type === 'normal' && !room.cleared && !this.roomHasEnemies(room)) {
+      room.cleared = true;
+      if (S.Events) {
+        S.Events.emit('roomClear', {
+          run: this.run,
+          room: room,
+          floor: this.floor,
+          biomeId: this.biomeId
+        });
+      }
+    }
   },
 
   onBossKilled: function (b) {
@@ -340,13 +452,22 @@ S.Game = {
     this.bossActive = false;
     S.World.unsealAll();
     this.sealedRoom = null;
-    this.souls += b.souls;
+    this.addSouls(b.souls, 'boss');
     this.kills++;
     this.projectiles.length = 0;
     this.hazards.length = 0;
     this.addFloater(b.x, b.y - 48, '+' + b.souls + ' 魂', 'rgba(255,220,152,0.96)');
     this.hitstop = 0.2;
     this.hurtFlash = 0;
+    if (S.Events) {
+      S.Events.emit('bossKill', {
+        run: this.run,
+        boss: b,
+        souls: b.souls,
+        biomeId: this.biomeId,
+        floor: this.floor
+      });
+    }
     this.showBanner('灰烬之王 已陨落', 'HEIR OF FIRE DESTROYED', '#f2d08e', 'rgba(255,156,64,0.52)', 3.6);
 
     var br = S.World.bossRoom;
@@ -399,7 +520,14 @@ S.Game = {
       }
     }
     this.msg('弹反', 'parry', 1.1);
-    this.souls += 5;
+    this.addSouls(5, 'parry');
+    if (S.Events) {
+      S.Events.emit('playerParry', {
+        run: this.run,
+        player: this.player,
+        source: source || null
+      });
+    }
   },
 
   riposteTarget: function () {
@@ -516,6 +644,12 @@ S.Game = {
       }
     }
 
+    if (S.Debug && S.Debug.pollToggle) S.Debug.pollToggle();
+    if (S.Debug && S.Debug.open) {
+      if (S.Debug.update) S.Debug.update(dt, this);
+      return;
+    }
+
     if (this.state === 'title') {
       this.updateTitle(dt, muteHit);
       return;
@@ -601,22 +735,51 @@ S.Game = {
       var room = S.World.roomAt(p.x, p.y);
       if (room && room !== this.currentRoom) {
         this.currentRoom = room;
-        if (!room.visited) { room.visited = true; this.enterRoom(room); }
+        var firstVisit = !room.visited;
+        if (firstVisit) { room.visited = true; this.enterRoom(room); }
+        if (S.Events) {
+          S.Events.emit('roomEnter', {
+            run: this.run,
+            room: room,
+            floor: this.floor,
+            biomeId: this.biomeId,
+            firstVisit: firstVisit
+          });
+        }
       }
     }
     this.refreshSeals();
 
-    /* 拾取云剑 */
-    var it = S.World.item;
-    if (it && !it.taken && p.alive && S.dist(p.x, p.y, it.x, it.y) < 52) {
+    /* 拾取通用道具台座 / 灵魂残渣 */
+    var items = (S.World.items && S.World.items.length) ? S.World.items : (S.World.item ? [S.World.item] : []);
+    for (var ii = 0; ii < items.length; ii++) {
+      var it = items[ii];
+      if (!it || it.taken || !p.alive || S.dist(p.x, p.y, it.x, it.y) >= 52) continue;
       it.taken = true;
-      var hadSword = this.cloudSword;
-      this.cloudSword = true;
       S.Audio.pickup();
-      this.msg(hadSword ? '云剑 · 已经在身上' : '获得 云剑 · 出刀格挡来袭', 'rest', 2.8);
-      this.addFloater(it.x, it.y - 34, '云剑', 'rgba(170,228,255,0.95)');
-      S.fx.ring(it.x, it.y, 10, 190, 0.6, 'rgba(160,225,255,0.7)', 2);
-      S.fx.burst(it.x, it.y, 26, 'rgba(190,235,255,0.9)', 280, 2, 0.7);
+      if (it.type === 'souls') {
+        var sAmt = it.amount || 50;
+        this.addSouls(sAmt, 'pedestal');
+        this.msg((it.name || '余魂残渣') + ' · +' + sAmt + ' 魂', 'rest', 2.4);
+        this.addFloater(it.x, it.y - 34, '+' + sAmt + ' 魂', 'rgba(255,220,140,0.96)');
+        S.fx.ring(it.x, it.y, 10, 170, 0.55, 'rgba(255,212,120,0.75)', 2);
+        S.fx.burst(it.x, it.y, 20, 'rgba(255,224,148,0.9)', 240, 2, 0.65);
+      } else {
+        var itemId = it.itemId || 'cloud_sword';
+        var def = (itemId && S.Content) ? S.Content.get(itemId) : null;
+        var itemName = (def && def.name && def.name.zh) || it.name || itemId;
+        var itemDesc = (def && def.desc && def.desc.zh) || it.desc || '';
+        var added = (this.run && itemId) ? this.run.addItem(itemId) : false;
+        if (added) {
+          this.msg('获得 ' + itemName + (itemDesc ? ' · ' + itemDesc : ''), 'rest', 2.8);
+          this.showBanner(itemName, itemDesc, '#d4ecff', 'rgba(130,208,255,0.45)', 2.4);
+        } else {
+          this.msg(itemName + ' · 已经在身上', 'rest', 2.2);
+        }
+        this.addFloater(it.x, it.y - 34, itemName, 'rgba(170,228,255,0.95)');
+        S.fx.ring(it.x, it.y, 10, 190, 0.6, 'rgba(160,225,255,0.7)', 2);
+        S.fx.burst(it.x, it.y, 26, 'rgba(190,235,255,0.9)', 280, 2, 0.7);
+      }
     }
 
     var i;
@@ -768,6 +931,14 @@ S.Game = {
   },
 
   toTitle: function () {
+    if (S.Events && S.Events.clear) S.Events.clear();
+    this.run = null;
+    this._souls = 0;
+    this._kills = 0;
+    this._time = 0;
+    this._floor = 1;
+    this._route = [S.Biomes.START_ID];
+    this._seed = 0;
     this.state = 'title';
     this.statusOpen = false;
     this.player = null;
@@ -999,44 +1170,78 @@ S.Game = {
 
     if (this.state === 'title') {
       S.HUD.drawTitle(ctx, this);
-      return;
-    }
-
-    if (this.state === 'class_select') {
+    } else if (this.state === 'class_select') {
       S.HUD.drawClassSelect(ctx, this);
-      return;
-    }
-
-    if (!this.player) {
+    } else if (!this.player) {
       S.HUD.drawTitle(ctx, this);
-      return;
-    }
-
-    if (this.state === 'victory' && this.victoryT >= 1.1) {
+    } else if (this.state === 'victory' && this.victoryT >= 1.1) {
       S.HUD.drawOverlays(ctx, this);
-      return;
+    } else {
+      S.Renderer.drawWorld(ctx, this);
+      S.Renderer.drawLighting(ctx, this);
+      S.Renderer.drawScene(ctx, this);
+
+      if (this.player.alive && this.player.hp / this.player.hpMax < 0.32) {
+        var pulse = 0.5 + Math.sin(this.time * 4.5) * 0.5;
+        ctx.fillStyle = 'rgba(110,8,8,' + (0.08 + pulse * 0.1) + ')';
+        ctx.fillRect(0, 0, S.W, S.H);
+      }
+      if (this.hurtFlash > 0.01) {
+        ctx.fillStyle = 'rgba(120,6,6,' + this.hurtFlash * 0.22 + ')';
+        ctx.fillRect(0, 0, S.W, S.H);
+      }
+
+      if (this.state !== 'victory') {
+        S.HUD.drawHUD(ctx, this);
+      }
+      S.HUD.drawOverlays(ctx, this);
     }
 
-    S.Renderer.drawWorld(ctx, this);
-    S.Renderer.drawLighting(ctx, this);
-    S.Renderer.drawScene(ctx, this);
-
-    if (this.player.alive && this.player.hp / this.player.hpMax < 0.32) {
-      var pulse = 0.5 + Math.sin(this.time * 4.5) * 0.5;
-      ctx.fillStyle = 'rgba(110,8,8,' + (0.08 + pulse * 0.1) + ')';
-      ctx.fillRect(0, 0, S.W, S.H);
+    if (S.Debug && S.Debug.open && S.Debug.draw) {
+      S.Debug.draw(ctx, this);
     }
-    if (this.hurtFlash > 0.01) {
-      ctx.fillStyle = 'rgba(120,6,6,' + this.hurtFlash * 0.22 + ')';
-      ctx.fillRect(0, 0, S.W, S.H);
-    }
-
-    if (this.state !== 'victory') {
-      S.HUD.drawHUD(ctx, this);
-    }
-    S.HUD.drawOverlays(ctx, this);
   }
 };
+
+/* ---------------- 旧字段向后兼容代理（转发至 S.Game.run） ---------------- */
+(function (g) {
+  function proxyRunField(prop, backupProp, fallbackVal) {
+    Object.defineProperty(g, prop, {
+      enumerable: true,
+      configurable: true,
+      get: function () {
+        if (this.run) return this.run[prop];
+        return this[backupProp] !== undefined ? this[backupProp] : fallbackVal;
+      },
+      set: function (v) {
+        if (this.run) this.run[prop] = v;
+        else this[backupProp] = v;
+      }
+    });
+  }
+  proxyRunField('souls', '_souls', 0);
+  proxyRunField('kills', '_kills', 0);
+  proxyRunField('time', '_time', 0);
+  proxyRunField('floor', '_floor', 1);
+  proxyRunField('route', '_route', []);
+  proxyRunField('seed', '_seed', 0);
+
+  Object.defineProperty(g, 'cloudSword', {
+    enumerable: true,
+    configurable: true,
+    get: function () {
+      return !!(this.run && this.run.hasItem('cloud_sword'));
+    },
+    set: function (v) {
+      if (!this.run) return;
+      if (v) {
+        if (!this.run.hasItem('cloud_sword')) this.run.addItem('cloud_sword');
+      } else {
+        if (this.run.hasItem('cloud_sword')) this.run.removeItem('cloud_sword');
+      }
+    }
+  });
+})(S.Game);
 
 /* ---------------- 启动 ---------------- */
 S.boot = function () {

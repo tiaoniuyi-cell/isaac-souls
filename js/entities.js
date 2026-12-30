@@ -50,6 +50,7 @@ S.Player = class Player {
     this.baseRange = stats.attackDistance;
     this.baseArc = stats.attackRange;
     this.poiseMax = stats.poise;
+    this.poise = this.poiseMax;
     this.damageReduction = stats.damageReduction;
 
     this.face = -Math.PI / 2;
@@ -75,6 +76,47 @@ S.Player = class Player {
     this.blocking = false;
     this.walkT = Math.random() * 10;
     this.footT = 0;
+
+    if (S.Mods) this.recalcStats();
+  }
+
+  recalcStats() {
+    var oldMaxHp = this.hpMax || 1;
+    var base = S.Stats.computePlayerStats(this.attrs);
+    var run = (S.Game && S.Game.run) ? S.Game.run : null;
+    var stats = (S.Mods && S.Mods.compute) ? S.Mods.compute(base, run).stats : base;
+    this.stats = stats;
+
+    /* 占位规则：maxHp 变化同步规则 */
+    var newMaxHp = stats.maxHp;
+    if (newMaxHp > oldMaxHp) {
+      this.hp = Math.min(newMaxHp, this.hp + (newMaxHp - oldMaxHp));
+    } else if (newMaxHp < oldMaxHp) {
+      this.hp = Math.min(this.hp, newMaxHp);
+    }
+    this.hpMax = newMaxHp;
+    this.stMax = stats.maxStamina;
+    this.st = Math.min(this.st, this.stMax);
+    this.stRegen = stats.staminaRegen;
+    this.speed = stats.moveSpeed;
+    this.guardSpeed = stats.guardSpeed;
+    this.baseRange = stats.attackDistance;
+    this.baseArc = stats.attackRange;
+    this.poiseMax = stats.poise;
+    this.poise = (typeof this.poise === 'number') ? Math.min(this.poise, this.poiseMax) : this.poiseMax;
+    this.damageReduction = stats.damageReduction;
+    this.normalHurtDur = +Math.max(0.16, 0.36 - (stats.poise - 40) * 0.004).toFixed(3);
+    if (this.state !== 'hurt' || this.hurtDur <= 0.5) {
+      this.hurtDur = this.normalHurtDur;
+    }
+    return stats;
+  }
+
+  getMoveset() {
+    var w = (S.Game && S.Game.run && S.Game.run.getEquippedWeapon)
+      ? S.Game.run.getEquippedWeapon()
+      : null;
+    return (w && w.moveset) ? w.moveset : S.ATTACKS;
   }
 
   get alive() { return !this.dead; }
@@ -150,6 +192,7 @@ S.Player = class Player {
 
   updateIdle(dt, aim) {
     var inp = S.Input;
+    var ms = this.getMoveset();
     this.face = aim;
     this.blocking = false;
 
@@ -160,15 +203,17 @@ S.Player = class Player {
     if (inp.shift() && this.st > 0) { this.state = 'guard'; this.t = 0; return; }
 
     if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
-    if (inp.mouse.leftHit && this.st >= S.ATTACKS.light.stam * 0.6) { this.startAttack('light', aim); return; }
-    if (inp.mouse.rightHit && this.st >= S.ATTACKS.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
+    if (inp.mouse.leftHit && this.st >= ms.light.stam * 0.6) { this.startAttack('light', aim); return; }
+    if (inp.mouse.rightHit && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
     if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
+    if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
 
     this.walk(dt, this.speed);
   }
 
   updateGuard(dt, aim) {
     var inp = S.Input;
+    var ms = this.getMoveset();
     this.face = aim;
     this.blocking = true;
 
@@ -180,9 +225,10 @@ S.Player = class Player {
       return;
     }
     if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
-    if (inp.mouse.leftHit && this.st >= S.ATTACKS.light.stam * 0.6) { this.startAttack('light', aim); return; }
-    if (inp.mouse.rightHit && this.st >= S.ATTACKS.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
+    if (inp.mouse.leftHit && this.st >= ms.light.stam * 0.6) { this.startAttack('light', aim); return; }
+    if (inp.mouse.rightHit && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
     if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
+    if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
 
     this.walk(dt, this.guardSpeed);
   }
@@ -210,6 +256,13 @@ S.Player = class Player {
         S.rand(0.3, 0.6), S.rand(1.5, 3.5), 'rgba(155,155,165,0.24)', { drag: 2 }
       );
     }
+    if (S.Events) {
+      S.Events.emit('playerRoll', {
+        run: (S.Game && S.Game.run) ? S.Game.run : null,
+        player: this,
+        dir: this.rollDir
+      });
+    }
   }
 
   updateRoll(dt) {
@@ -228,7 +281,8 @@ S.Player = class Player {
   }
 
   startAttack(type, aim) {
-    var base = S.ATTACKS[type];
+    var ms = this.getMoveset();
+    var base = ms[type] || S.ATTACKS[type];
     var st = this.stats;
     var atkSpd = Math.max(0.4, st.attackSpeed || 1);
     var isHeavy = type === 'heavy';
@@ -237,8 +291,8 @@ S.Player = class Player {
       active: +Math.max(0.06, base.active / atkSpd).toFixed(4),
       recover: +Math.max(0.06, base.recover / atkSpd).toFixed(4),
       dur: +Math.max(0.06, 0.16 / atkSpd).toFixed(4),
-      range: isHeavy ? st.heavyAttackDistance : st.attackDistance,
-      arc: isHeavy ? st.heavyAttackRange : st.attackRange,
+      range: Math.round((isHeavy ? st.heavyAttackDistance : st.attackDistance) * (base.range / (isHeavy ? 126 : 100))),
+      arc: +((isHeavy ? st.heavyAttackRange : st.attackRange) * (base.arc / (isHeavy ? 1.55 : 2.0))).toFixed(3),
       dmg: Math.round(base.dmg * st.attackPower),
       poise: base.poise,
       stam: base.stam,
@@ -271,7 +325,7 @@ S.Player = class Player {
 
     if (!this.didSwing && this.t >= a.windup) {
       this.didSwing = true;
-      var hasCloud = !!(S.Game && S.Game.cloudSword);
+      var hasCloud = !!(S.Game && S.Game.run && S.Game.run.hasItem('cloud_sword'));
       var col = this.attackType === 'heavy'
         ? (hasCloud ? 'rgba(182,236,255,0.96)' : 'rgba(255,214,160,0.95)')
         : (hasCloud ? 'rgba(168,228,255,0.95)' : 'rgba(232,240,255,0.95)');
@@ -333,6 +387,14 @@ S.Player = class Player {
         if (S.dist(this.x, this.y, e.x, e.y) < 145) {
           var riposteDmg = Math.round((e.riposteDamage || 100) * (this.stats.riposteMul || 1));
           e.takeDamage(riposteDmg, 100, this.x, this.y, { riposte: true, statusHook: this.getStatusProcHook(1.4) });
+          if (S.Events) {
+            S.Events.emit('riposte', {
+              run: (S.Game && S.Game.run) ? S.Game.run : null,
+              player: this,
+              target: e,
+              dmg: riposteDmg
+            });
+          }
           S.fx.burst(e.x, e.y, 34, 'rgba(255,90,60,0.95)', 420, 2.6, 0.75);
           S.fx.ring(e.x, e.y, 12, 220, 0.45, 'rgba(255,200,140,0.7)', 3);
           S.Camera.shake(10, 0.32);
@@ -364,29 +426,26 @@ S.Player = class Player {
     if (this.dead) return 0;
     if (this.invuln > 0) return 0;
     opt = opt || {};
+    var rawDmg = dmg;
     var g = S.Game;
     var from = Math.atan2(sy - this.y, sx - this.x);
     var facing = Math.abs(S.angDiff(from, this.face)) < 1.4;
 
-    /* 云剑：正对着来袭方向出刀时，挡下这一击并把敌人朝随机方向打飞 */
-    if (g.cloudSword && this.state === 'attack' && opt.source && !opt.unblockable) {
-      if (Math.abs(S.angDiff(from, this.face)) < 1.15) {
-        var foe = opt.source;
-        var ka = Math.random() * S.TAU;
-        var kp = foe === g.boss ? 320 : 480;
-        foe.vx = Math.cos(ka) * kp;
-        foe.vy = Math.sin(ka) * kp;
-        foe.knockT = 0.45;
-        if (foe.act !== undefined) foe.act = null;
-        this.invuln = Math.max(this.invuln, 0.3);
-        S.Audio.parry();
-        S.fx.burst(this.x + Math.cos(from) * 24, this.y + Math.sin(from) * 24, 22, 'rgba(185,232,255,0.95)', 420, 2.2, 0.6);
-        S.fx.ring(this.x + Math.cos(from) * 18, this.y + Math.sin(from) * 18, 8, 260, 0.35, 'rgba(170,225,255,0.8)', 3);
-        S.Camera.shake(9, 0.3);
-        g.hitstop = Math.max(g.hitstop, 0.1);
-        g.addFloater(this.x, this.y - 30, '云剑 · 格挡', 'rgba(180,230,255,0.95)');
-        return 0;
-      }
+    /* 受击前置拦截钩子（云剑等格挡/免伤道具在此生效） */
+    if (S.Events) {
+      var pre = S.Events.emit('beforePlayerHurt', {
+        run: g ? g.run : null,
+        game: g,
+        player: this,
+        dmg: dmg,
+        rawDmg: rawDmg,
+        sx: sx,
+        sy: sy,
+        opt: opt,
+        from: from,
+        prevented: false
+      });
+      if (pre && pre.prevented) return 0;
     }
 
     /* 弹反判定 */
@@ -418,7 +477,18 @@ S.Player = class Player {
         S.Audio.block();
         S.fx.burst(this.x + Math.cos(from) * 18, this.y + Math.sin(from) * 18, 10, 'rgba(205,225,255,0.9)', 260, 1.6, 0.3);
         S.Camera.shake(4, 0.18);
+        if (S.Events) {
+          S.Events.emit('playerBlock', {
+            run: g ? g.run : null,
+            player: this,
+            dmg: dmg,
+            staminaCost: cost,
+            guardBreak: false,
+            source: opt.source || null
+          });
+        }
       } else {
+        var prevSt = this.st;
         this.st = 0;
         this.stDelay = 0.9;
         dmg = dmg * 0.55 * (1 - dr);
@@ -429,6 +499,16 @@ S.Player = class Player {
         S.Audio.block();
         g.msg('破防！', 'warn');
         S.Camera.shake(9, 0.35);
+        if (S.Events) {
+          S.Events.emit('playerBlock', {
+            run: g ? g.run : null,
+            player: this,
+            dmg: dmg,
+            staminaCost: prevSt,
+            guardBreak: true,
+            source: opt.source || null
+          });
+        }
       }
     } else {
       dmg = dmg * (1 - dr);
@@ -443,6 +523,19 @@ S.Player = class Player {
       S.Camera.shake(6 + dmg * 0.16, 0.3);
       S.Audio.hurt();
       S.fx.burst(this.x, this.y, 12, 'rgba(190,40,35,0.9)', 260, 2.2, 0.5);
+    }
+
+    if (dmg > 0 && S.Events) {
+      S.Events.emit('playerHurt', {
+        run: g ? g.run : null,
+        player: this,
+        dmg: dmg,
+        rawDmg: rawDmg,
+        source: opt.source || null,
+        blocked: blocked,
+        unblockable: !!opt.unblockable,
+        heavy: !!opt.heavy
+      });
     }
 
     if (this.hp <= 0) {
@@ -552,8 +645,9 @@ S.Enemy = class Enemy {
     this.face = Math.PI;
     this.state = 'idle';
     this.t = 0;
+    var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
     this.windup = Math.max(0.06, st.windup / Math.max(0.4, st.attackSpeed || 1));
-    this.cool = S.rand(0.2, 1.1);
+    this.cool = combatRng ? combatRng.range(0.2, 1.1) : S.rand(0.2, 1.1);
     this.dead = false;
     this.deathT = 0;
     this.flash = 0;
@@ -577,9 +671,10 @@ S.Enemy = class Enemy {
     this.stDelay = 0;
     this.poise = this.poiseMax;
     this.lastStatusHook = null;
+    var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
     this.state = 'idle';
     this.t = 0;
-    this.cool = S.rand(0.2, 1.2);
+    this.cool = combatRng ? combatRng.range(0.2, 1.2) : S.rand(0.2, 1.2);
     this.dead = false;
     this.deathT = 0;
     this.flash = 0;
@@ -670,7 +765,8 @@ S.Enemy = class Enemy {
           this.state = 'strike';
           this.t = 0;
           if (this.type === 'archer') {
-            var a = this.face + S.rand(-0.05, 0.05);
+            var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
+            var a = this.face + (combatRng ? combatRng.range(-0.05, 0.05) : S.rand(-0.05, 0.05));
             g.spawnProjectile(this.x + Math.cos(a) * 22, this.y + Math.sin(a) * 22, a, 400, this.dmg, { r: 8, kind: 'arrow' });
             S.Audio.noise(0.2, 950, 1.3, 0.09);
             this.vx = -Math.cos(a) * 70;
@@ -698,9 +794,10 @@ S.Enemy = class Enemy {
         this.vy *= Math.pow(0.01, dt);
         var recDur = Math.max(0.06, (this.stats.rec || 0.45) / atkSpd);
         if (this.t > recDur) {
+          var combatRngR = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
           this.state = 'chase';
           this.t = 0;
-          this.cool = ((this.stats.cool || 0.8) * S.rand(0.85, 1.15)) / atkSpd;
+          this.cool = ((this.stats.cool || 0.8) * (combatRngR ? combatRngR.range(0.85, 1.15) : S.rand(0.85, 1.15))) / atkSpd;
         }
         break;
 
@@ -721,9 +818,10 @@ S.Enemy = class Enemy {
 
   startWindup() {
     var atkSpd = Math.max(0.4, (this.stats && this.stats.attackSpeed) || 1);
+    var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
     this.state = 'windup';
     this.t = 0;
-    this.windup = Math.max(0.06, this.stats.windup * S.rand(0.9, 1.15) / atkSpd);
+    this.windup = Math.max(0.06, this.stats.windup * (combatRng ? combatRng.range(0.9, 1.15) : S.rand(0.9, 1.15)) / atkSpd);
     this.st = Math.max(0, this.st - this.staminaCost);
     this.stDelay = 0.45;
     this.cool = 99;
@@ -762,6 +860,18 @@ S.Enemy = class Enemy {
     for (var i = 0; i < 5; i++) {
       var a = Math.random() * S.TAU;
       S.fx.spark(this.x, this.y, Math.cos(a) * S.rand(80, 260), Math.sin(a) * S.rand(80, 260), S.rand(0.1, 0.25), 1.4, 'rgba(255,240,210,0.9)');
+    }
+
+    if (S.Events) {
+      S.Events.emit('enemyHit', {
+        run: (S.Game && S.Game.run) ? S.Game.run : null,
+        enemy: this,
+        dmg: dmg,
+        poiseDmg: poiseDmg,
+        riposte: !!opt.riposte,
+        isBoss: false,
+        player: S.Game ? S.Game.player : null
+      });
     }
 
     if (this.hp <= 0) { this.die(S.Game); return; }
@@ -1027,7 +1137,8 @@ S.Boss = class Boss {
       pool = pool.concat(['nova', 'rain', 'rain']);
       if (d < 240) pool.push('slam');
     }
-    this.startAct(pool[S.randInt(0, pool.length - 1)], g);
+    var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
+    this.startAct(combatRng ? combatRng.pick(pool) : pool[S.randInt(0, pool.length - 1)], g);
   }
 
   startAct(name, g) {
@@ -1141,9 +1252,10 @@ S.Boss = class Boss {
         {
           at: 0.85 / atkSpd, fn: function () {
             var pl = g.player;
+            var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
             for (var i = 0; i < 5; i++) {
-              var tx = pl.x + S.rand(-150, 150);
-              var ty = pl.y + S.rand(-150, 150);
+              var tx = pl.x + (combatRng ? combatRng.range(-150, 150) : S.rand(-150, 150));
+              var ty = pl.y + (combatRng ? combatRng.range(-150, 150) : S.rand(-150, 150));
               if (self.room) {
                 tx = S.clamp(tx, self.room.x0 + 60, self.room.x1 - 60);
                 ty = S.clamp(ty, self.room.y0 + 60, self.room.y1 - 60);
@@ -1189,10 +1301,13 @@ S.Boss = class Boss {
     if (a.tick) a.tick(dt);
     if (a.t >= a.dur) {
       var atkSpd = Math.max(0.4, (this.stats && this.stats.attackSpeed) || 1);
+      var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
       this.act = null;
       this.state = 'chase';
       this.t = 0;
-      this.cool = (this.phase === 2 ? S.rand(0.5, 0.95) : S.rand(0.8, 1.35)) / atkSpd;
+      this.cool = (this.phase === 2
+        ? (combatRng ? combatRng.range(0.5, 0.95) : S.rand(0.5, 0.95))
+        : (combatRng ? combatRng.range(0.8, 1.35) : S.rand(0.8, 1.35))) / atkSpd;
     }
   }
 
@@ -1244,6 +1359,18 @@ S.Boss = class Boss {
     for (var i = 0; i < 6; i++) {
       var ang = Math.random() * S.TAU;
       S.fx.spark(this.x, this.y, Math.cos(ang) * S.rand(100, 300), Math.sin(ang) * S.rand(100, 300), S.rand(0.12, 0.3), 1.6, 'rgba(255,240,210,0.9)');
+    }
+
+    if (S.Events) {
+      S.Events.emit('enemyHit', {
+        run: (S.Game && S.Game.run) ? S.Game.run : null,
+        enemy: this,
+        dmg: dmg,
+        poiseDmg: poiseDmg,
+        riposte: !!opt.riposte,
+        isBoss: true,
+        player: S.Game ? S.Game.player : null
+      });
     }
 
     if (this.hp <= 0) {
