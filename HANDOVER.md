@@ -1,38 +1,44 @@
 # 《灰烬余火 · Ashes Remain》开发交接文档
 
-> **当前版本**：`v0.3.1`（`2026-12-30` · `Ashen Origins`）  
+> **当前版本**：`v0.3.2`（`2026-12-30` · `Ashen Origins`）  
 > **更新日期**：2026-12-30  
 > **项目定位**：类以撒（房间制随机地牢 / 分支路线）× 类魂（体力管理 / 弹反 / 削韧 / 处决 / 传火与灭火终局）的 2D 斜俯视动作肉鸽  
 > **技术栈**：纯离线 HTML5 Canvas 2D（逻辑 `1280×720` + DPR 自适应物理画布）+ 原生 JS 7 模块架构（全局命名空间 `window.S`，零构建工具、100% 兼容双击 `file://` 打开 `index.html`）  
 > **版本日志**：完整逐版本记录与发版 3 步流程见 `CHANGELOG.md`（单一版本源在 `js/core.js` 顶部）  
-> **版本控制现状**：当前目录**尚未初始化 Git（无 `.git`）**，建议多人协作前先建仓并约定分支策略。
+> **远端仓库**：GitHub `tiaoniuyi-cell/isaac-souls`（`main` 分支，远端含 `v0.2.0.rar` 历史归档包，同步时须保留）；本地目录未初始化 `.git`（无本地 `git.exe`）。
 
 ---
 
-## 1. v0.3.0~v0.3.1 数值体系、出身选择、高清渲染与流程总览
+## 1. v0.3.0~v0.3.2 数值体系、出身立绘、韧性条与高清渲染总览
 
 ### 1.1 魂系数值模型与 5 大核心点数（`js/core.js` & `js/entities.js`）
-- **版本源**：`S.VERSION = '0.3.1'`、`S.VERSION_DATE = '2026-12-30'`、`S.VERSION_TAG = 'Ashen Origins'`。
+- **版本源**：`S.VERSION = '0.3.2'`、`S.VERSION_DATE = '2026-12-30'`、`S.VERSION_TAG = 'Ashen Origins'`。
 - **5 大核心点数（`S.ATTRIBUTES`）**：`vigor`（生命 VIG）、`endurance`（耐力 END）、`strength`（力量 STR）、`dexterity`（灵巧 DEX）、`arcane`（感应 ARC）。全 10 点精准还原 `v0.2.0` 基准值，每项点数均驱动 3 项及以上衍生属性（如耐力同时提升生命上限、精力上限、精力回复、伤害减免、移速与强韧度）。
 - **衍生数值计算（`S.Stats.computePlayerStats`）**：输出 `maxHp`、`maxStamina`、`staminaRegen`、`moveSpeed`、`attackSpeed`、`attackPower`、`attackDistance`、`attackRange`、`sectorArea`、`damageReduction`、`poise`、`riposteMul`、`statusBuildup`、`statusProcChance`、`statusHookActive: false`。
 - **感应异常钩子（Hook-only）**：`player.getStatusProcHook()` 暴露当前积蓄值与触发率并在 `playerHitArc` 中透传给敌人 `takeDamage`（记录 `lastStatusHook`），**当前版本尚未激活中毒/出血等实际异常效果**。
 - **敌人统一数值配置（`S.ENEMY_STATS`）**：`hollow`、`archer`、`elite`、`boss` 统一具备移动、精力、攻速、攻击距离/扇区面积、攻击力、减伤、强韧与异常抗性字段并接入实时 AI 与多招式缩放。
 
-### 1.2 4 大出身职业与立绘（`S.CLASSES` & `js/renderer.js`）
-参考《艾尔登法环》Wiki 选取 4 个经典出身，仅在初始 5 维点数与立绘外观上区分（**无初始装备差异**，全职业 `cloudSword` 均以 `false` 开局；**商店加点机未在本版本实现**）：
+### 1.2 4 大出身职业、局内立绘与差异化角色外观（`S.CLASSES`、`js/renderer.js`、`js/hud.js`）
+参考《艾尔登法环》Wiki 选取 4 个经典出身，仅在初始 5 维点数与视觉外观上区分（**无初始装备数值差异**，全职业 `cloudSword` 均以 `false` 开局；**商店加点机未在本版本实现**）：
 - `vagabond`（流浪骑士 · 均衡重装）：`15 / 11 / 14 / 13 / 7`
 - `hero`（勇者 · 狂战巨力）：`14 / 12 / 16 / 9 / 11`
 - `warrior`（剑士 · 疾风灵巧）：`11 / 11 / 10 / 16 / 9`
 - `bandit`（盗贼 · 诡谲感应）：`10 / 10 / 9 / 13 / 14`
-- 立绘绘制：`S.Renderer.drawClassPortrait(ctx, classId, x, y, w, h, selected, time)` 纯 Canvas 2D 绘制暗黑雕花半身像。
+- **选角/状态面板/局内 HUD 立绘**：`S.Renderer.drawClassPortrait(ctx, classId, x, y, w, h, selected, time)` 同时用于出身选择卡、角色状态面板与局内左上角 `S.HUD.HUD_PORTRAIT_RECT`（含职业名铭牌、受击/低血红框警示，点击立绘同样开关角色状态面板）。
+- **局内角色模型差异化（`S.Renderer.drawPlayer`）**：根据 `player.classId` 绘制对应披风/毛领/围巾、盔帽（沙拉盔/双角铁盔/游牧尖兜帽/暗影兜帽）、武器轮廓（直剑/战斧/弯刀/曲匕）与盾牌造型；拾取云剑后所有职业武器均呈现青白流云光效。
 
-### 1.3 出身选择、死亡重开流转与局内状态面板（`js/hud.js` & `js/game.js`）
+### 1.3 敌人与 Boss 局内韧性条显示（`js/renderer.js`、`js/hud.js`、`js/entities.js`）
+- **统一韧性条绘制（`S.Renderer.drawPoiseBar` / `S.poiseBar`）**：琥珀金渐变条（区分红血条与绿精力条），支持三种状态：常规剩余韧性（含 Boss 宽条分段刻度）、脱离受击开始回韧时的末端微光、破韧 `stagger` 时的脉冲金白处决窗口倒计时。
+- **普通敌人与 Boss 展示位置**：当前战斗房间或交战/受击/削韧/硬直敌人头顶在血条正下方叠加韧性条（重甲亡者略宽）；Boss 在底部大血条正下方展示宽幅雕花韧性条（附 `韧性`/`破韧` 标签与 `当前/上限` 或 `可处决` 文本），头顶亦同步展示小型韧性条。
+- **韧性状态收敛**：`S.Enemy` 与 `S.Boss` 受削韧时 `poise` 钳位 `>= 0`，`stagger` 期间暂停被动回韧（硬直结束回满），弹反或破韧刷新 `barT` 确保满血弹反亦可即时看见韧性条。
+
+### 1.4 出身选择、死亡重开流转与局内状态面板（`js/hud.js` & `js/game.js`）
 - **状态流转**：
   - `title` → 任意非静音/修饰键或鼠标点击 → `class_select`（`openClassSelect()`，含 `0.15s` 防误触确认保护；`A/D`/`1-4`/鼠标选卡，`Enter`/`Space`/`E`/确认按钮/双击已选卡开局 `startRun(null, classId)`，`Esc`/返回按钮回标题）→ `play`。
   - `dead` → 死亡 `deadT > 1.2s` 后按任意非静音键或点击（提示 `'按任意键或点击，重新选择出身'`）→ 调用 `openClassSelect()` 返回 `class_select`（保留上一局 `selectedClassId` 为默认高亮卡片，并清理残余 `hurtFlash`、`hitstop`、`hitstopBuf`、`S.fx`、`banner`/`msgs`/`floaters`、`statusOpen` 与雾门锁闭状态）。`victory` 通关结算后仍按任意键直接开启新周目。
-- **局内状态面板（`game.statusOpen`）**：在 `play` 状态下按 `C` / `Tab` 或点击左上角 `[C] 属性` 按钮开关（按 `C` / `Tab` / `Esc` / 关闭按钮 / 面板外点击关闭），开启时冻结主循环计时、玩家动作、AI 与特效；切层、死亡、回标题与终局抉择时自动复位为关闭。
+- **局内状态面板（`game.statusOpen`）**：在 `play` 状态下按 `C` / `Tab` 或点击左上角立绘框 / `[C] 属性` 按钮开关（按 `C` / `Tab` / `Esc` / 关闭按钮 / 面板外点击关闭），开启时冻结主循环计时、玩家动作、AI 与特效；切层、死亡、回标题与终局抉择时自动复位为关闭。
 
-### 1.4 原生高分清晰度与 HiDPI 离屏缓存（`js/game.js` & `js/renderer.js`）
+### 1.5 原生高分清晰度与 HiDPI 离屏缓存（`js/game.js` & `js/renderer.js`）
 - **动态 DPR 后备缓冲区（`S.Game.syncCanvasSize()`）**：在 `init()`、`window.resize` 与每帧 `draw()` 顶部读取 `canvas.getBoundingClientRect()` 与 `clamp(window.devicePixelRatio, 1, 3)`，仅在目标物理尺寸变化时更新 `canvas.width` / `canvas.height` 并同步 `renderScaleX` / `renderScaleY`；`draw()` 使用 `ctx.setTransform(renderScaleX, 0, 0, renderScaleY, 0, 0)` 与 `imageSmoothingQuality = 'high'` 将逻辑 `1280×720` 渲染至原生物理像素，所有布局、摄像机与鼠标逻辑坐标命中判定保持不变。
 - **HiDPI 房间地板预烘焙（`S.Renderer.setRenderScale()` / `cacheScale`）**：`syncCanvasSize()` 同步将 `Math.max(renderScaleX, renderScaleY)` 传入 `S.Renderer.setRenderScale(scale)`（区间 `[1, 2.5]`）；当缩放比例变化超过 `0.01` 时更新 `cacheScale` 并清空 `roomCache`，`getRoomCanvas()` 按 `room.w * cacheScale × room.h * cacheScale` 离屏高清烘焙地面材质与起始房操作指引，再由 `drawWorld()` 以逻辑尺寸 `(r.w, r.h)` 绘制到主画布。
 
@@ -43,7 +49,7 @@
 ### 2.1 JS 全量模块化重构（7 模块严格解耦）
 彻底拆分原单体 `js/main.js` 并清除混合在 `world.js` / `entities.js` 中的绘制代码，形成单向依赖链（`index.html` 按以下顺序加载）：
 
-1. **`js/core.js`**：版本源（`S.VERSION='0.3.1'`、`S.ATTRIBUTES`、`S.CLASSES`、`S.Stats`）、古典暗黑衬线字体栈、数学与颜色工具、可复现 PRNG（`mulberry32`）、WebAudio 合成音效（含传送门与传火/灭火结局和弦）、增强型粒子与新月刀光（`S.fx`）、摄像机（`S.Camera`）、键鼠输入（`S.Input`）及通用暗黑雕花边框（`S.drawFiligreeFrame`）。
+1. **`js/core.js`**：版本源（`S.VERSION='0.3.2'`、`S.ATTRIBUTES`、`S.CLASSES`、`S.Stats`）、古典暗黑衬线字体栈、数学与颜色工具、可复现 PRNG（`mulberry32`）、WebAudio 合成音效（含传送门与传火/灭火结局和弦）、增强型粒子与新月刀光（`S.fx`）、摄像机（`S.Camera`）、键鼠输入（`S.Input`）及通用暗黑雕花边框（`S.drawFiligreeFrame`）。
 2. **`js/biomes.js`**：`S.Biomes` 注册全部 9 大魂系 / 艾尔登法环地图（配色、地板材质、2.5D 墙体雕饰、墙外远景风格、火盆/街灯/烛台风格、环境暗度、区域辉光色、天气粒子、房间命名、传送门排布与分支图谱）。
 3. **`js/world.js`**：纯数据与几何模块 `S.World`（`PITCH=920`、`WALL=40`、`DOOR=200`、按层数约束房间数 `roomRange(floor)`、BFS 邻居衰减扩张、三间单门死胡同特殊房 + `entryDir` 入口朝向、严丝合缝墙体与拐角柱、碰撞与 `eject()` 脱困）。
 4. **`js/renderer.js`**：2.5D 斜俯视渲染引擎 `S.Renderer`：

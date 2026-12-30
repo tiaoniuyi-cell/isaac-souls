@@ -387,6 +387,7 @@ S.Game = {
         source.state = 'stagger';
         source.t = 0;
         source.poise = 0;
+        source.barT = Math.max(source.barT || 0, 5);
         source.act = null;
         source.vx = 0;
         source.vy = 0;
@@ -553,12 +554,13 @@ S.Game = {
     var toggleKey = inp.justPressed('KeyC') || inp.justPressed('Tab');
     var mx = inp.mouse.x, my = inp.mouse.y;
     var sb = S.HUD && S.HUD.STATUS_TOGGLE_BTN;
+    var hudPr = S.HUD && S.HUD.HUD_PORTRAIT_RECT;
     var spRect = S.HUD && S.HUD.STATUS_PANEL_RECT;
     var scBtn = S.HUD && S.HUD.STATUS_CLOSE_BTN;
     var hitRect = function (r) {
       return !!(r && mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h);
     };
-    var clickToggle = inp.mouse.leftHit && hitRect(sb);
+    var clickToggle = inp.mouse.leftHit && (hitRect(sb) || hitRect(hudPr));
 
     if (this.statusOpen) {
       var clickClose = inp.mouse.leftHit && (hitRect(scBtn) || !hitRect(spRect));

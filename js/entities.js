@@ -14,6 +14,10 @@ S.hpBar = function (ctx, x, y, w, h, ratio, color) {
   if (S.Renderer) S.Renderer.drawHpBar(ctx, x, y, w, h, ratio, color);
 };
 
+S.poiseBar = function (ctx, x, y, w, h, ratio, opts) {
+  if (S.Renderer && S.Renderer.drawPoiseBar) S.Renderer.drawPoiseBar(ctx, x, y, w, h, ratio, opts);
+};
+
 /* =====================================================================
  *  玩家
  * ===================================================================== */
@@ -599,7 +603,7 @@ S.Enemy = class Enemy {
       this.st = Math.min(this.stMax, this.st + this.stRegen * dt);
     }
 
-    if (this.poise < this.poiseMax) {
+    if (this.state !== 'stagger' && this.poise < this.poiseMax) {
       this.poiseT -= dt;
       if (this.poiseT <= 0) this.poise = Math.min(this.poiseMax, this.poise + 16 * dt);
     }
@@ -751,7 +755,7 @@ S.Enemy = class Enemy {
     this.hp -= dmg;
     this.flash = 1;
     this.barT = 5;
-    this.poise -= poiseDmg;
+    this.poise = Math.max(0, this.poise - poiseDmg);
     this.poiseT = 3;
 
     S.fx.burst(this.x, this.y, opt.riposte ? 26 : 9, 'rgba(170,36,30,0.85)', 300, 2.2, 0.5);
@@ -781,6 +785,7 @@ S.Enemy = class Enemy {
     this.state = 'stagger';
     this.t = 0;
     this.poise = 0;
+    this.barT = Math.max(this.barT, 5);
     this.vx = 0;
     this.vy = 0;
     S.Audio.hit(true);
@@ -930,7 +935,7 @@ S.Boss = class Boss {
       return;
     }
 
-    if (this.poise < this.poiseMax) {
+    if (this.state !== 'stagger' && this.poise < this.poiseMax) {
       this.poiseT -= dt;
       if (this.poiseT <= 0) this.poise = Math.min(this.poiseMax, this.poise + 14 * dt);
     }
@@ -1232,7 +1237,7 @@ S.Boss = class Boss {
     if (S.Game) S.Game.bossHpGhostWait = 0.35;
     this.flash = 1;
     this.barT = 5;
-    this.poise -= poiseDmg;
+    this.poise = Math.max(0, this.poise - poiseDmg);
     this.poiseT = 4;
 
     S.fx.burst(this.x, this.y, 14, 'rgba(190,44,32,0.9)', 340, 2.6, 0.55);

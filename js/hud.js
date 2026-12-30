@@ -19,7 +19,8 @@ S.HUD = {
   CLASS_CONFIRM_BTN: { x: 490, y: 616, w: 300, h: 48 },
   CLASS_BACK_BTN: { x: 40, y: 36, w: 120, h: 36 },
 
-  STATUS_TOGGLE_BTN: { x: 26, y: 102, w: 118, h: 28 },
+  HUD_PORTRAIT_RECT: { x: 22, y: 20, w: 78, h: 80 },
+  STATUS_TOGGLE_BTN: { x: 109, y: 84, w: 112, h: 26 },
   STATUS_PANEL_RECT: { x: 220, y: 105, w: 840, h: 510 },
   STATUS_CLOSE_BTN: { x: 1012, y: 117, w: 32, h: 32 },
 
@@ -91,10 +92,39 @@ S.HUD = {
     var p = game.player;
     if (!p) return;
     var biome = S.Biomes.get(game.biomeId);
-    var x = 30, y = 26, w = 368, h = 20;
+    var pr = this.HUD_PORTRAIT_RECT;
+    var cls = (S.CLASSES && S.CLASSES.get) ? S.CLASSES.get(p.classId || game.selectedClassId) : null;
+    var classId = (cls && cls.id) || p.classId || game.selectedClassId || 'vagabond';
+    var className = (cls && (cls.name || cls.zh)) || '流浪骑士';
+    var x = 114, y = 26, w = 356, h = 20;
     var i;
 
     ctx.save();
+
+    /* 左上角局内出身立绘框（悬停高亮，点击可开关角色状态面板） */
+    var pHover = S.Input.mouse.x >= pr.x && S.Input.mouse.x <= pr.x + pr.w &&
+                 S.Input.mouse.y >= pr.y && S.Input.mouse.y <= pr.y + pr.h;
+    var pActive = !!game.statusOpen || pHover;
+    if (S.Renderer && S.Renderer.drawClassPortrait) {
+      S.Renderer.drawClassPortrait(ctx, classId, pr.x, pr.y, pr.w, pr.h, pActive, game.time);
+    }
+    if (p.hurtFlash > 0.05 || (p.alive && p.hp / p.hpMax < 0.32)) {
+      var dmgAlpha = Math.max(p.hurtFlash * 0.55, p.hp / p.hpMax < 0.32 ? (0.24 + Math.sin(game.time * 5.2) * 0.14) : 0);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(224,62,48,' + S.clamp(dmgAlpha, 0, 0.85) + ')';
+      ctx.lineWidth = 2;
+      S.roundRect(ctx, pr.x + 1, pr.y + 1, pr.w - 2, pr.h - 2, 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = '600 11px ' + S.SERIF;
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    ctx.fillText(className, pr.x + pr.w / 2 + 1, pr.y + pr.h - 6);
+    ctx.fillStyle = pActive ? '#fff0cc' : 'rgba(232,218,188,0.92)';
+    ctx.fillText(className, pr.x + pr.w / 2, pr.y + pr.h - 7);
+    ctx.restore();
 
     /* 玩家血条（雕花双线框 + 延迟金黄掉血残影 + 殷红渐变） */
     S.drawFiligreeFrame(ctx, x - 5, y - 5, w + 10, h + 10, {
@@ -118,7 +148,7 @@ S.HUD = {
     ctx.fillRect(x, y, w * hpRatio, 4);
 
     /* 玩家体力条 */
-    var sy2 = y + 34, sw = 308, sh = 12;
+    var sy2 = y + 34, sw = 296, sh = 12;
     S.drawFiligreeFrame(ctx, x - 5, sy2 - 4, sw + 10, sh + 8, {
       bg: 'rgba(6,7,10,0.70)',
       border: 'rgba(186,174,136,0.34)',
@@ -140,22 +170,7 @@ S.HUD = {
       ctx.fillRect(x, sy2, sw * stRatio, sh);
     }
 
-    /* 云剑状态提示 */
-    if (game.cloudSword) {
-      ctx.fillStyle = 'rgba(162,226,255,0.92)';
-      ctx.beginPath();
-      ctx.moveTo(x + 7, sy2 + 21);
-      ctx.lineTo(x + 12, sy2 + 26);
-      ctx.lineTo(x + 7, sy2 + 31);
-      ctx.lineTo(x + 2, sy2 + 26);
-      ctx.closePath();
-      ctx.fill();
-      ctx.font = '600 15px ' + S.UI_FONT;
-      ctx.fillStyle = 'rgba(168,224,255,0.90)';
-      ctx.fillText('云剑 · 出刀格挡来袭', x + 18, sy2 + 31);
-    }
-
-    /* 人物属性面板按钮（位于精力条/云剑提示正下方，互不遮挡） */
+    /* 人物属性面板按钮（位于精力条下方、立绘框右侧） */
     var sb = this.STATUS_TOGGLE_BTN;
     var sHover = S.Input.mouse.x >= sb.x && S.Input.mouse.x <= sb.x + sb.w &&
                  S.Input.mouse.y >= sb.y && S.Input.mouse.y <= sb.y + sb.h;
@@ -170,8 +185,25 @@ S.HUD = {
     ctx.textAlign = 'center';
     ctx.font = '600 13px ' + S.UI_FONT;
     ctx.fillStyle = sActive ? '#f2dfb6' : 'rgba(216,204,178,0.86)';
-    ctx.fillText('[C] 属性', sb.x + sb.w / 2, sb.y + 19);
+    ctx.fillText('[C] 属性', sb.x + sb.w / 2, sb.y + 18);
     ctx.textAlign = 'left';
+
+    /* 云剑状态提示（位于属性按钮右侧，与精力条齐平互不遮挡） */
+    if (game.cloudSword) {
+      var csX = sb.x + sb.w + 14;
+      var csY = sb.y + sb.h / 2;
+      ctx.fillStyle = 'rgba(162,226,255,0.92)';
+      ctx.beginPath();
+      ctx.moveTo(csX, csY - 5);
+      ctx.lineTo(csX + 5, csY);
+      ctx.lineTo(csX, csY + 5);
+      ctx.lineTo(csX - 5, csY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = '600 14px ' + S.UI_FONT;
+      ctx.fillStyle = 'rgba(168,224,255,0.90)';
+      ctx.fillText('云剑 · 出刀格挡来袭', csX + 11, csY + 5);
+    }
 
     /* 右上角：余魂计数 + 当前层数与魂系区域名 */
     ctx.textAlign = 'right';
@@ -190,22 +222,23 @@ S.HUD = {
     /* 右上角小地图 */
     this.drawMinimap(ctx, game, biome);
 
-    /* 底部 Boss 血条（带延迟掉血残影与二阶段余焰框） */
+    /* 底部 Boss 血条与韧性条（带延迟掉血残影、破韧倒计时与二阶段余焰框） */
     if (game.boss && game.bossActive && !game.bossDefeated) {
-      var bw = 820, bh = 20;
-      var bx = (S.W - bw) / 2, by = S.H - 68;
-      var p2 = game.boss.phase === 2;
+      var boss = game.boss;
+      var bw = 820, bh = 18;
+      var bx = (S.W - bw) / 2, by = S.H - 72;
+      var p2 = boss.phase === 2;
       S.drawFiligreeFrame(ctx, bx - 6, by - 5, bw + 12, bh + 10, {
         bg: 'rgba(6,6,10,0.76)',
         border: p2 ? 'rgba(255,154,74,0.68)' : 'rgba(232,196,148,0.44)',
         corner: p2 ? '#ffb868' : '#e6c88e',
         diamond: 3.6
       });
-      var bGhost = S.clamp((game.bossHpGhost || game.boss.hp) / game.boss.hpMax, 0, 1);
+      var bGhost = S.clamp((game.bossHpGhost || boss.hp) / boss.hpMax, 0, 1);
       ctx.fillStyle = 'rgba(244,202,118,0.48)';
       ctx.fillRect(bx, by, bw * bGhost, bh);
 
-      var bRatio = S.clamp(game.boss.hp / game.boss.hpMax, 0, 1);
+      var bRatio = S.clamp(boss.hp / boss.hpMax, 0, 1);
       var bGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
       bGrad.addColorStop(0, p2 ? '#e68436' : '#d1682e');
       bGrad.addColorStop(0.55, '#a83c1c');
@@ -215,10 +248,41 @@ S.HUD = {
       ctx.fillStyle = 'rgba(255,232,192,0.16)';
       ctx.fillRect(bx, by, bw * bRatio, 4);
 
+      /* Boss 韧性条（紧贴血条正下方） */
+      var pby = by + bh + 9, pbh = 9;
+      var bStag = boss.state === 'stagger';
+      var bPoiseRatio = boss.poiseMax > 0 ? boss.poise / boss.poiseMax : 0;
+      var bStagRem = bStag ? S.clamp(1 - boss.t / Math.max(0.01, boss.staggerDur || 2.4), 0, 1) : 0;
+      S.drawFiligreeFrame(ctx, bx - 6, pby - 3, bw + 12, pbh + 6, {
+        bg: 'rgba(6,6,10,0.74)',
+        border: bStag ? 'rgba(255,232,150,0.88)' : 'rgba(218,186,118,0.44)',
+        inner: 'rgba(255,244,206,0.06)',
+        corner: bStag ? '#fff0ba' : '#e2be74',
+        diamond: 2.2,
+        r: 3
+      });
+      if (S.Renderer && S.Renderer.drawPoiseBar) {
+        S.Renderer.drawPoiseBar(ctx, bx, pby, bw, pbh, bPoiseRatio, {
+          staggered: bStag,
+          staggerRemain: bStagRem,
+          recovering: !bStag && boss.poise < boss.poiseMax && boss.poiseT <= 0,
+          time: game.time,
+          ticks: 4,
+          borderless: true
+        });
+      }
+      ctx.font = '600 12px ' + S.UI_FONT;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = bStag ? '#ffebb0' : 'rgba(228,202,140,0.86)';
+      ctx.fillText(bStag ? '破韧' : '韧性', bx - 14, pby + 8);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = bStag ? '#ffebb0' : 'rgba(216,196,152,0.80)';
+      ctx.fillText(bStag ? '可处决' : (Math.ceil(boss.poise) + '/' + boss.poiseMax), bx + bw + 14, pby + 8);
+
       ctx.textAlign = 'center';
       ctx.font = '600 20px ' + S.SERIF;
       ctx.fillStyle = 'rgba(238,218,184,0.94)';
-      ctx.fillText(game.boss.name, S.W / 2, by - 14);
+      ctx.fillText(boss.name, S.W / 2, by - 14);
       ctx.textAlign = 'left';
     }
 
@@ -236,7 +300,7 @@ S.HUD = {
         }
       }
     }
-    if (prompt) this.drawPrompt(ctx, prompt, S.H - 118);
+    if (prompt) this.drawPrompt(ctx, prompt, S.H - 126);
 
     /* 魂系区域入场 / 重大事件横幅 */
     if (game.banner) this.drawBanner(ctx, game.banner, game);

@@ -154,7 +154,7 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.3.1', '当前发布版本号为 0.3.1（' + S.VERSION + '）');
+  assert(S.VERSION === '0.3.2', '当前发布版本号为 0.3.2（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
   assert(S.versionLabel() === 'v' + S.VERSION, '版本显示标签正确（' + S.versionLabel() + '）');
@@ -937,6 +937,69 @@ try {
   S.Input.endFrame();
   assert(game.statusOpen === false && game.state === 'play', '属性面板开启时按 Esc 仅关闭面板不误切暂停');
   assert(!S.Shop && !game.openShop && !W.shopMachine, '未实现商店属性购买/洗点机制');
+
+  console.log('【局内出身立绘与差异化角色外观】');
+  assert(S.HUD.HUD_PORTRAIT_RECT && S.HUD.HUD_PORTRAIT_RECT.w > 0 && S.HUD.HUD_PORTRAIT_RECT.h > 0,
+    '局内左上角定义出身立绘框 HUD_PORTRAIT_RECT');
+  let classInRunRenderOk = true;
+  for (const cid of S.CLASSES.ORDER) {
+    game.startRun(null, cid);
+    game.cloudSword = (cid === 'warrior' || cid === 'bandit');
+    const pl = game.player;
+    try {
+      pl.state = 'idle'; game.draw();
+      pl.state = 'guard'; pl.parryT = 0.1; game.draw();
+      pl.state = 'attack'; pl.attack = S.ATTACKS.light; pl.t = 0.08; game.draw();
+      pl.dead = true; game.draw();
+    } catch (e) {
+      classInRunRenderOk = false;
+    }
+  }
+  assert(classInRunRenderOk, '全部 4 个出身在局内立绘与角色常态/举盾/攻击/死亡/云剑状态下均正常渲染');
+
+  game.startRun(null, 'hero');
+  const hpr = S.HUD.HUD_PORTRAIT_RECT;
+  S.Input.mouse.x = hpr.x + hpr.w / 2;
+  S.Input.mouse.y = hpr.y + hpr.h / 2;
+  S.Input.mouse.leftHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.statusOpen === true, '点击局内左上角出身立绘可打开角色状态面板');
+  S.Input.mouse.leftHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.statusOpen === false, '再次点击局内立绘区域可关闭角色状态面板');
+
+  console.log('【敌人与 Boss 局内韧性条】');
+  assert(typeof S.Renderer.drawPoiseBar === 'function' && typeof S.poiseBar === 'function',
+    '提供 S.Renderer.drawPoiseBar 与 S.poiseBar 韧性条绘制接口');
+  game.startRun(null, 'vagabond');
+  const pEnemy = game.enemies[0];
+  putPlayerIn(pEnemy.room, 0, 0);
+  pEnemy.reset();
+  pEnemy.takeDamage(10, 999, game.player.x, game.player.y, {});
+  assert(pEnemy.poise === 0 && pEnemy.state === 'stagger' && pEnemy.barT > 0,
+    '敌人韧性归零后钳位在 0、进入 stagger 且保持头顶条可见');
+  pEnemy.poiseT = 0;
+  pEnemy.update(0.25, game);
+  assert(pEnemy.poise === 0 && pEnemy.state === 'stagger', '敌人硬直期间韧性不会被动回升');
+  let poiseRenderOk = true;
+  try {
+    game.draw();
+    S.poiseBar(game.ctx, 10, 10, 60, 4, 0.5, { recovering: true, time: 1.2 });
+    S.poiseBar(game.ctx, 10, 20, 820, 9, 0, { staggered: true, staggerRemain: 0.6, time: 1.2, ticks: 4, borderless: true });
+    putPlayerIn(W.bossRoom, -120, 0);
+    game.startBossFight();
+    game.boss.takeDamage(20, 999, game.player.x, game.player.y, {});
+    if (game.boss.poise !== 0 || game.boss.state !== 'stagger') poiseRenderOk = false;
+    game.boss.poiseT = 0;
+    game.boss.update(0.2, game);
+    if (game.boss.poise !== 0) poiseRenderOk = false;
+    game.draw();
+  } catch (e) {
+    poiseRenderOk = false;
+  }
+  assert(poiseRenderOk, '普通敌人头顶韧性条与 Boss 底部/头顶韧性条（含破韧硬直态）均正确工作与渲染');
 
   console.log('【稳定性检查】');
   frame(600, () => {

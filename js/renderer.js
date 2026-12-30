@@ -2054,10 +2054,122 @@ S.Renderer = {
     ctx.strokeRect(x - 1, y - 1, w + 2, h + 2);
   },
 
-  /* 玩家：余烬骑士（飘动双层披风 + 凹槽肩甲 + 兜帽余火 + 直剑/云剑 + 鸢盾） */
+  /* 敌人/Boss 韧性条（琥珀金常规条 / 恢复微光 / 破韧硬直脉冲倒计时） */
+  drawPoiseBar: function (ctx, x, y, w, h, ratio, opts) {
+    opts = opts || {};
+    var staggered = !!opts.staggered;
+    var recovering = !!opts.recovering;
+    var borderless = !!opts.borderless;
+    var t = opts.time || 0;
+    var pulse = 0.5 + 0.5 * Math.sin(t * 10);
+
+    ctx.save();
+    if (!borderless) {
+      ctx.fillStyle = 'rgba(4,5,8,0.84)';
+      ctx.fillRect(x - 1.5, y - 1.5, w + 3, h + 3);
+    } else {
+      ctx.fillStyle = 'rgba(10,8,6,0.78)';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    if (staggered) {
+      var rem = S.clamp(opts.staggerRemain !== undefined ? opts.staggerRemain : 0, 0, 1);
+      ctx.fillStyle = 'rgba(92,26,18,' + (0.38 + pulse * 0.28) + ')';
+      ctx.fillRect(x, y, w, h);
+      var sw = Math.max(0, w * rem);
+      if (sw > 0.5) {
+        var sg = ctx.createLinearGradient(x, y, x, y + h);
+        sg.addColorStop(0, '#fff4cf');
+        sg.addColorStop(0.55, '#f2ba48');
+        sg.addColorStop(1, '#c4791e');
+        ctx.fillStyle = sg;
+        ctx.fillRect(x, y, sw, h);
+      }
+      if (!borderless) {
+        ctx.strokeStyle = 'rgba(255,230,152,' + (0.62 + pulse * 0.34) + ')';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(x - 1, y - 1, w + 2, h + 2);
+      }
+    } else {
+      var r = S.clamp(ratio, 0, 1);
+      var fw = Math.max(0, w * r);
+      if (fw > 0.5) {
+        var pg = ctx.createLinearGradient(x, y, x, y + h);
+        pg.addColorStop(0, '#f7e194');
+        pg.addColorStop(0.55, '#d49d38');
+        pg.addColorStop(1, '#8c6118');
+        ctx.fillStyle = pg;
+        ctx.fillRect(x, y, fw, h);
+        ctx.fillStyle = 'rgba(255,252,226,0.30)';
+        ctx.fillRect(x, y, fw, Math.max(1, h * 0.36));
+        if (recovering && r < 0.995) {
+          var edgeW = Math.min(fw, Math.max(4, w * 0.08));
+          ctx.fillStyle = 'rgba(255,248,214,' + (0.28 + pulse * 0.42) + ')';
+          ctx.fillRect(x + fw - edgeW, y, edgeW, h);
+        }
+      }
+      if (opts.ticks && opts.ticks > 1) {
+        ctx.fillStyle = 'rgba(8,6,4,0.42)';
+        for (var ti = 1; ti < opts.ticks; ti++) {
+          var tx = x + (w * ti) / opts.ticks;
+          ctx.fillRect(tx - 0.5, y, 1, h);
+        }
+      }
+      if (!borderless) {
+        ctx.strokeStyle = 'rgba(222,190,120,0.42)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 1, y - 1, w + 2, h + 2);
+      }
+    }
+    ctx.restore();
+  },
+
+  /* 玩家：按出身职业差异化渲染局内外观（流浪骑士 / 勇者 / 剑士 / 盗贼） */
   drawPlayer: function (ctx, p, game) {
     var sc = 1.26;
     var hasCloud = !!(game && game.cloudSword);
+    var cid = p.classId || (game && game.selectedClassId) || 'vagabond';
+    if (cid !== 'vagabond' && cid !== 'hero' && cid !== 'warrior' && cid !== 'bandit') cid = 'vagabond';
+
+    var themes = {
+      vagabond: {
+        cape0: '#101520', cape1: '#232c3e', capeRim: 'rgba(154,180,224,0.28)',
+        armor0: '#55647f', armor1: '#364157', armor2: '#1f2636', armorRim: 'rgba(198,216,244,0.24)',
+        pauldron: '#3a465e', pauldronRim: 'rgba(205,220,248,0.34)', strap: '#5a3d28',
+        head: '#151b26', headHi: '#475570', headRim: 'rgba(180,204,240,0.38)',
+        eye: [255, 186, 98],
+        shield: '#2b3446', shieldRest: '#252e3f', shieldRim: 'rgba(182,208,248,0.72)', shieldRestRim: 'rgba(176,154,108,0.45)',
+        deadOuter: '#1b202b', deadMid: '#333d52', deadHead: '#141821'
+      },
+      hero: {
+        cape0: '#24130d', cape1: '#4a291b', capeRim: 'rgba(237,133,74,0.36)',
+        armor0: '#8d6c51', armor1: '#5c4335', armor2: '#291a16', armorRim: 'rgba(238,168,108,0.30)',
+        pauldron: '#664a38', pauldronRim: 'rgba(238,146,84,0.48)', strap: '#3f281b',
+        head: '#38302d', headHi: '#8a7c73', headRim: 'rgba(237,133,74,0.44)',
+        eye: [255, 174, 84],
+        shield: '#3d281c', shieldRest: '#332016', shieldRim: 'rgba(236,162,92,0.76)', shieldRestRim: 'rgba(196,136,80,0.52)',
+        deadOuter: '#2d1912', deadMid: '#5c4335', deadHead: '#241d1b'
+      },
+      warrior: {
+        cape0: '#0b2030', cape1: '#194462', capeRim: 'rgba(116,210,238,0.38)',
+        armor0: '#648ea8', armor1: '#3b5d76', armor2: '#182c3c', armorRim: 'rgba(148,224,248,0.30)',
+        pauldron: '#295472', pauldronRim: 'rgba(130,218,244,0.48)', strap: '#8f7b58',
+        head: '#14334b', headHi: '#2a6288', headRim: 'rgba(124,214,242,0.46)',
+        eye: [176, 240, 255],
+        shield: '#1d3e56', shieldRest: '#173247', shieldRim: 'rgba(136,222,248,0.78)', shieldRestRim: 'rgba(126,204,232,0.48)',
+        deadOuter: '#122b3e', deadMid: '#375972', deadHead: '#0f2638'
+      },
+      bandit: {
+        cape0: '#1c0a13', cape1: '#3c1828', capeRim: 'rgba(189,128,235,0.36)',
+        armor0: '#4e475e', armor1: '#312c3e', armor2: '#181422', armorRim: 'rgba(198,150,238,0.28)',
+        pauldron: '#3c2d48', pauldronRim: 'rgba(196,136,240,0.44)', strap: '#4a1f2c',
+        head: '#241019', headHi: '#4e2032', headRim: 'rgba(194,132,238,0.44)',
+        eye: [222, 160, 255],
+        shield: '#2d2938', shieldRest: '#24202e', shieldRim: 'rgba(196,144,242,0.74)', shieldRestRim: 'rgba(146,126,176,0.50)',
+        deadOuter: '#29111d', deadMid: '#363044', deadHead: '#1a0c13'
+      }
+    };
+    var th = themes[cid];
 
     if (p.dead) {
       this.drawShadow(ctx, p.x, p.y, p.r);
@@ -2065,11 +2177,11 @@ S.Renderer = {
       ctx.translate(p.x, p.y + 4);
       ctx.rotate(p.face + 1.3);
       ctx.scale(sc, sc);
-      ctx.fillStyle = '#1b202b';
+      ctx.fillStyle = th.deadOuter;
       ctx.beginPath(); ctx.ellipse(0, 0, 22, 11, 0, 0, S.TAU); ctx.fill();
-      ctx.fillStyle = '#333d52';
+      ctx.fillStyle = th.deadMid;
       ctx.beginPath(); ctx.ellipse(2, 0, 13, 8, 0, 0, S.TAU); ctx.fill();
-      ctx.fillStyle = '#141821';
+      ctx.fillStyle = th.deadHead;
       ctx.beginPath(); ctx.ellipse(-7, 0, 8, 8, 0, 0, S.TAU); ctx.fill();
       ctx.restore();
       return;
@@ -2090,70 +2202,182 @@ S.Renderer = {
       ctx.globalAlpha = p.invuln > 0 ? 0.72 : 1;
     }
 
-    /* 外层破损旅人披风 */
-    var capeG = ctx.createLinearGradient(-26, 0, -2, 0);
-    capeG.addColorStop(0, '#101520');
-    capeG.addColorStop(1, '#232c3e');
+    /* 外层披风 / 斗篷 */
+    var capeG = ctx.createLinearGradient(-27, 0, -2, 0);
+    capeG.addColorStop(0, th.cape0);
+    capeG.addColorStop(1, th.cape1);
     ctx.fillStyle = capeG;
     ctx.beginPath();
-    ctx.moveTo(-2, -11.5);
-    ctx.quadraticCurveTo(-18, -14 + sway * 0.6, -26, -7 + sway);
-    ctx.lineTo(-22, -2 + sway * 0.8);
-    ctx.lineTo(-27, 2 + sway);
-    ctx.lineTo(-22, 7 + sway * 0.7);
-    ctx.quadraticCurveTo(-17, 14 + sway * 0.5, -2, 11.5);
+    if (cid === 'hero') {
+      /* 勇者宽厚兽皮披肩 */
+      ctx.moveTo(-2, -13.2);
+      ctx.quadraticCurveTo(-17, -15.5 + sway * 0.5, -24, -9 + sway * 0.8);
+      ctx.lineTo(-22, 0 + sway * 0.7);
+      ctx.lineTo(-24, 9 + sway * 0.8);
+      ctx.quadraticCurveTo(-17, 15.5 + sway * 0.5, -2, 13.2);
+    } else if (cid === 'warrior') {
+      /* 剑士飘逸轻披风与双尾围巾 */
+      ctx.moveTo(-2, -10.2);
+      ctx.quadraticCurveTo(-18, -12.5 + sway * 0.7, -27, -6.5 + sway * 1.1);
+      ctx.lineTo(-21, 0 + sway * 0.7);
+      ctx.lineTo(-27, 6.5 + sway * 1.1);
+      ctx.quadraticCurveTo(-18, 12.5 + sway * 0.7, -2, 10.2);
+    } else if (cid === 'bandit') {
+      /* 盗贼尖角锯齿斗篷 */
+      ctx.moveTo(-2, -10.8);
+      ctx.lineTo(-16, -13 + sway * 0.5);
+      ctx.lineTo(-27, -8 + sway);
+      ctx.lineTo(-21, -3 + sway * 0.7);
+      ctx.lineTo(-28, 1 + sway * 1.1);
+      ctx.lineTo(-21, 5 + sway * 0.7);
+      ctx.lineTo(-26, 9 + sway);
+      ctx.lineTo(-15, 12.5 + sway * 0.5);
+      ctx.lineTo(-2, 10.8);
+    } else {
+      ctx.moveTo(-2, -11.5);
+      ctx.quadraticCurveTo(-18, -14 + sway * 0.6, -26, -7 + sway);
+      ctx.lineTo(-22, -2 + sway * 0.8);
+      ctx.lineTo(-27, 2 + sway);
+      ctx.lineTo(-22, 7 + sway * 0.7);
+      ctx.quadraticCurveTo(-17, 14 + sway * 0.5, -2, 11.5);
+    }
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(154,180,224,0.28)';
+    ctx.strokeStyle = th.capeRim;
     ctx.lineWidth = 0.9;
     ctx.stroke();
 
-    /* 钢板胸甲与皮带 */
+    /* 剑士额外飘动青蓝围巾尾带 */
+    if (cid === 'warrior') {
+      ctx.strokeStyle = '#387ca6';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-1, -4);
+      ctx.quadraticCurveTo(-13, -7 + sway * 0.9, -24, -4 + sway * 1.35);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+
+    /* 胸甲与皮带 */
     var armorG = ctx.createLinearGradient(-8, -10, 10, 10);
-    armorG.addColorStop(0, p.flash > 0 ? '#ffffff' : '#55647f');
-    armorG.addColorStop(0.55, p.flash > 0 ? '#ffe8dc' : '#364157');
-    armorG.addColorStop(1, '#1f2636');
+    armorG.addColorStop(0, p.flash > 0 ? '#ffffff' : th.armor0);
+    armorG.addColorStop(0.55, p.flash > 0 ? '#ffe8dc' : th.armor1);
+    armorG.addColorStop(1, th.armor2);
     ctx.fillStyle = armorG;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 13.5, 10.5, 0, 0, S.TAU);
+    ctx.ellipse(0, 0, cid === 'hero' ? 14.5 : (cid === 'bandit' ? 12.4 : 13.5), cid === 'hero' ? 11.6 : (cid === 'bandit' ? 9.6 : 10.5), 0, 0, S.TAU);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(198,216,244,0.24)';
+    ctx.strokeStyle = th.armorRim;
     ctx.lineWidth = 0.9;
     ctx.stroke();
 
-    /* 斜挎皮带与金属扣 */
-    ctx.strokeStyle = '#5a3d28';
-    ctx.lineWidth = 2.2;
+    /* 斜挎皮带 / 束带 */
+    ctx.strokeStyle = th.strap;
+    ctx.lineWidth = cid === 'warrior' ? 1.8 : 2.2;
     ctx.beginPath();
     ctx.moveTo(-7, -7);
     ctx.lineTo(7, 7);
     ctx.stroke();
-
-    /* 凹槽钢制肩甲 */
-    for (var s = -1; s <= 1; s += 2) {
-      ctx.fillStyle = p.flash > 0 ? '#fff' : '#3a465e';
-      ctx.beginPath(); ctx.ellipse(1, s * 10.2, 5.6, 4.4, s * 0.2, 0, S.TAU); ctx.fill();
-      ctx.strokeStyle = 'rgba(205,220,248,0.34)';
-      ctx.lineWidth = 0.9;
+    if (cid === 'bandit') {
+      ctx.beginPath();
+      ctx.moveTo(-6, 6);
+      ctx.lineTo(6, -6);
       ctx.stroke();
     }
 
-    /* 兜帽 + 金属面甲边 */
-    ctx.fillStyle = '#151b26';
-    ctx.beginPath(); ctx.arc(5, 0, 8.2, 0, S.TAU); ctx.fill();
-    ctx.fillStyle = '#475570';
-    ctx.beginPath(); ctx.arc(6.6, 0, 5.8, -1.1, 1.1); ctx.fill();
-    ctx.strokeStyle = 'rgba(180,204,240,0.38)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(5, 0, 8.2, -1.5, 1.5); ctx.stroke();
+    /* 肩部护甲 / 勇者毛皮披肩 */
+    if (cid === 'hero') {
+      ctx.fillStyle = p.flash > 0 ? '#fff' : '#6c4f3c';
+      for (var hf = -2; hf <= 2; hf++) {
+        ctx.beginPath();
+        ctx.ellipse(-1 + Math.abs(hf) * 0.7, hf * 5.2, 5.2, 3.8, hf * 0.18, 0, S.TAU);
+        ctx.fill();
+      }
+      for (var s0 = -1; s0 <= 1; s0 += 2) {
+        ctx.strokeStyle = th.pauldronRim;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath(); ctx.ellipse(1, s0 * 10.8, 5.8, 4.4, s0 * 0.2, 0, S.TAU); ctx.stroke();
+      }
+    } else {
+      for (var s = -1; s <= 1; s += 2) {
+        ctx.fillStyle = p.flash > 0 ? '#fff' : th.pauldron;
+        ctx.beginPath();
+        ctx.ellipse(1, s * (cid === 'bandit' ? 9.2 : 10.2), cid === 'bandit' ? 4.8 : 5.6, cid === 'bandit' ? 3.6 : 4.4, s * 0.2, 0, S.TAU);
+        ctx.fill();
+        ctx.strokeStyle = th.pauldronRim;
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      }
+    }
 
-    /* 兜帽暗影中的余火双瞳 */
-    var glow = 0.62 + Math.sin(p.walkT * 3.4) * 0.2;
-    ctx.fillStyle = 'rgba(255,186,98,' + glow + ')';
+    /* 头部：按职业区分头盔 / 战角 / 游牧兜帽 / 暗影兜帽 */
+    if (cid === 'hero') {
+      /* 勇者双角铁盔 */
+      for (var hs = -1; hs <= 1; hs += 2) {
+        ctx.fillStyle = '#c8ac89';
+        ctx.beginPath();
+        ctx.moveTo(4, hs * 6.5);
+        ctx.quadraticCurveTo(0, hs * 13.5, -5.5, hs * 14.5);
+        ctx.quadraticCurveTo(2.5, hs * 10.5, 6.5, hs * 5.2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = p.flash > 0 ? '#fff' : th.head;
+      ctx.beginPath(); ctx.arc(5, 0, 8.4, 0, S.TAU); ctx.fill();
+      ctx.fillStyle = th.headHi;
+      ctx.beginPath(); ctx.arc(6.5, 0, 5.8, -1.2, 1.2); ctx.fill();
+      ctx.strokeStyle = th.headRim;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.arc(5, 0, 8.4, -1.5, 1.5); ctx.stroke();
+    } else if (cid === 'warrior') {
+      /* 剑士青蓝围巾领 + 尖兜帽 */
+      ctx.fillStyle = '#245476';
+      ctx.beginPath(); ctx.ellipse(2.6, 0, 7.6, 8.6, 0, 0, S.TAU); ctx.fill();
+      ctx.fillStyle = th.head;
+      ctx.beginPath();
+      ctx.moveTo(-4.5, 0);
+      ctx.quadraticCurveTo(1.5, -8.8, 12.6, -4.4);
+      ctx.quadraticCurveTo(14.2, 0, 12.6, 4.4);
+      ctx.quadraticCurveTo(1.5, 8.8, -4.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = th.headRim;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else if (cid === 'bandit') {
+      /* 盗贼暗红紫尖锐兜帽与面罩边 */
+      ctx.fillStyle = th.head;
+      ctx.beginPath();
+      ctx.moveTo(-5.2, 0);
+      ctx.quadraticCurveTo(1.8, -8.4, 12.8, -4.2);
+      ctx.quadraticCurveTo(14.0, 0, 12.8, 4.2);
+      ctx.quadraticCurveTo(1.8, 8.4, -5.2, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = th.headHi;
+      ctx.beginPath(); ctx.arc(7.2, 0, 4.8, -1.0, 1.0); ctx.fill();
+      ctx.strokeStyle = th.headRim;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(5.2, 0, 7.8, -1.35, 1.35); ctx.stroke();
+    } else {
+      /* 流浪骑士：兜帽 + 沙拉钢盔面甲边 */
+      ctx.fillStyle = th.head;
+      ctx.beginPath(); ctx.arc(5, 0, 8.2, 0, S.TAU); ctx.fill();
+      ctx.fillStyle = th.headHi;
+      ctx.beginPath(); ctx.arc(6.6, 0, 5.8, -1.1, 1.1); ctx.fill();
+      ctx.strokeStyle = th.headRim;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(5, 0, 8.2, -1.5, 1.5); ctx.stroke();
+    }
+
+    /* 双瞳余火 / 职业眼芒 */
+    var glow = 0.65 + Math.sin(p.walkT * 3.4) * 0.2;
+    ctx.fillStyle = 'rgba(' + th.eye[0] + ',' + th.eye[1] + ',' + th.eye[2] + ',' + glow + ')';
     ctx.beginPath(); ctx.arc(10.0, -2.4, 1.35, 0, S.TAU); ctx.fill();
     ctx.beginPath(); ctx.arc(10.0, 2.4, 1.35, 0, S.TAU); ctx.fill();
 
-    /* 持剑（持有云剑时剑身泛起青白流云光泽） */
+    /* 武器（各职业专属造型；拾取云剑后刃面转为青白流云光效） */
     var sa = 0.56;
     if (p.state === 'attack' && p.attack) {
       var total = p.attack.windup + p.attack.active + p.attack.recover;
@@ -2167,60 +2391,160 @@ S.Renderer = {
     ctx.save();
     ctx.translate(7.5, 6.5);
     ctx.rotate(sa);
-    ctx.fillStyle = '#4e3924';
-    ctx.fillRect(-4, -1.7, 9, 3.4);
-    ctx.fillStyle = hasCloud ? '#82a9c8' : '#b29456';
-    ctx.fillRect(4.5, -5.2, 3, 10.4);
-    ctx.beginPath(); ctx.arc(-4.5, 0, 2.2, 0, S.TAU); ctx.fill();
-
-    var grd = ctx.createLinearGradient(8, 0, 49, 0);
-    if (hasCloud) {
-      grd.addColorStop(0, '#8cc8ea');
-      grd.addColorStop(0.5, '#e8fbff');
-      grd.addColorStop(1, '#9ad8ff');
+    if (cid === 'hero') {
+      /* 勇者战斧 */
+      ctx.fillStyle = '#533926';
+      ctx.fillRect(-5, -1.9, 44, 3.8);
+      ctx.fillStyle = hasCloud ? '#82b6d8' : '#b88c4e';
+      ctx.fillRect(21, -2.8, 3.2, 5.6);
+      var axG = ctx.createLinearGradient(24, -12, 46, 8);
+      if (hasCloud) {
+        axG.addColorStop(0, '#8cc8ea');
+        axG.addColorStop(0.5, '#ebfcff');
+        axG.addColorStop(1, '#98d6ff');
+      } else {
+        axG.addColorStop(0, '#78808f');
+        axG.addColorStop(0.55, '#dfe6f0');
+        axG.addColorStop(1, '#9098a8');
+      }
+      ctx.fillStyle = axG;
+      ctx.beginPath();
+      ctx.moveTo(24, -2.2);
+      ctx.quadraticCurveTo(36, -13.5, 45, -7.5);
+      ctx.quadraticCurveTo(49, 0, 44, 9.2);
+      ctx.quadraticCurveTo(34, 11.5, 24, 2.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = hasCloud ? 'rgba(255,255,255,0.85)' : 'rgba(244,186,118,0.48)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    } else if (cid === 'warrior') {
+      /* 剑士弯刀 */
+      ctx.fillStyle = '#4a3a26';
+      ctx.fillRect(-4, -1.5, 9, 3.0);
+      ctx.fillStyle = hasCloud ? '#82b4d6' : '#c6ae72';
+      ctx.fillRect(4.2, -4.6, 2.8, 9.2);
+      var scG = ctx.createLinearGradient(7, 0, 48, -5);
+      if (hasCloud) {
+        scG.addColorStop(0, '#8cc8ea');
+        scG.addColorStop(0.5, '#eefcff');
+        scG.addColorStop(1, '#9ad8ff');
+      } else {
+        scG.addColorStop(0, '#629ab8');
+        scG.addColorStop(0.55, '#eefbff');
+        scG.addColorStop(1, '#8fd4ec');
+      }
+      ctx.fillStyle = scG;
+      ctx.beginPath();
+      ctx.moveTo(7, -2.0);
+      ctx.quadraticCurveTo(28, -5.8, 48, -3.5);
+      ctx.quadraticCurveTo(32, 3.6, 7, 2.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(9, -1.0);
+      ctx.quadraticCurveTo(28, -4.2, 46, -3.1);
+      ctx.stroke();
+    } else if (cid === 'bandit') {
+      /* 盗贼暗刃曲匕 */
+      ctx.fillStyle = '#3c1e28';
+      ctx.fillRect(-4, -1.5, 8.5, 3.0);
+      ctx.fillStyle = hasCloud ? '#82b4d6' : '#7a5c88';
+      ctx.fillRect(4.2, -4.2, 2.5, 8.4);
+      var dgG = ctx.createLinearGradient(6, 0, 41, 0);
+      if (hasCloud) {
+        dgG.addColorStop(0, '#8cc8ea');
+        dgG.addColorStop(0.5, '#ebfcff');
+        dgG.addColorStop(1, '#9ad8ff');
+      } else {
+        dgG.addColorStop(0, '#786896');
+        dgG.addColorStop(0.55, '#ece2ff');
+        dgG.addColorStop(1, '#a992d0');
+      }
+      ctx.fillStyle = dgG;
+      ctx.beginPath();
+      ctx.moveTo(6.5, -2.4);
+      ctx.quadraticCurveTo(23, -4.8, 41, -0.5);
+      ctx.quadraticCurveTo(26, 4.4, 6.5, 2.0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = hasCloud ? 'rgba(255,255,255,0.85)' : 'rgba(220,174,255,0.62)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(8, -0.6); ctx.lineTo(36, -0.5); ctx.stroke();
     } else {
-      grd.addColorStop(0, '#8d9cb5');
-      grd.addColorStop(0.55, '#f2f6fc');
-      grd.addColorStop(1, '#aebcd4');
+      /* 流浪骑士直剑 */
+      ctx.fillStyle = '#4e3924';
+      ctx.fillRect(-4, -1.7, 9, 3.4);
+      ctx.fillStyle = hasCloud ? '#82a9c8' : '#b29456';
+      ctx.fillRect(4.5, -5.2, 3, 10.4);
+      ctx.beginPath(); ctx.arc(-4.5, 0, 2.2, 0, S.TAU); ctx.fill();
+
+      var grd = ctx.createLinearGradient(8, 0, 49, 0);
+      if (hasCloud) {
+        grd.addColorStop(0, '#8cc8ea');
+        grd.addColorStop(0.5, '#e8fbff');
+        grd.addColorStop(1, '#9ad8ff');
+      } else {
+        grd.addColorStop(0, '#8d9cb5');
+        grd.addColorStop(0.55, '#f2f6fc');
+        grd.addColorStop(1, '#aebcd4');
+      }
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.moveTo(7.5, -2.3);
+      ctx.lineTo(44, -1.2);
+      ctx.lineTo(49, 0);
+      ctx.lineTo(44, 1.2);
+      ctx.lineTo(7.5, 2.3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = hasCloud ? 'rgba(255,255,255,0.85)' : 'rgba(60,72,94,0.45)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(41, 0); ctx.stroke();
     }
-    ctx.fillStyle = grd;
-    ctx.beginPath();
-    ctx.moveTo(7.5, -2.3);
-    ctx.lineTo(44, -1.2);
-    ctx.lineTo(49, 0);
-    ctx.lineTo(44, 1.2);
-    ctx.lineTo(7.5, 2.3);
-    ctx.closePath();
-    ctx.fill();
-    /* 剑脊血槽 */
-    ctx.strokeStyle = hasCloud ? 'rgba(255,255,255,0.85)' : 'rgba(60,72,94,0.45)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(41, 0); ctx.stroke();
     ctx.restore();
 
-    /* 左手鸢盾（常态背在左臂，举盾时立于身前） */
+    /* 左手盾牌（按职业配色与形状区分；举盾时立于身前） */
     ctx.save();
     if (p.state === 'guard') {
       ctx.translate(15, -1);
-      ctx.fillStyle = '#2b3446';
-      ctx.beginPath();
-      ctx.moveTo(4, -13);
-      ctx.quadraticCurveTo(9, 0, 4, 13);
-      ctx.lineTo(-2, 10);
-      ctx.lineTo(-2, -10);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = p.parryT > 0 ? 'rgba(255,234,172,0.95)' : 'rgba(182,208,248,0.72)';
+      ctx.fillStyle = th.shield;
+      if (cid === 'hero' || cid === 'bandit') {
+        var sr = cid === 'hero' ? 12.5 : 10.5;
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 4.4, sr, 0, 0, S.TAU);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(4, -13);
+        ctx.quadraticCurveTo(9, 0, 4, 13);
+        ctx.lineTo(-2, 10);
+        ctx.lineTo(-2, -10);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = p.parryT > 0 ? 'rgba(255,234,172,0.95)' : th.shieldRim;
       ctx.lineWidth = p.parryT > 0 ? 2.4 : 1.6;
       ctx.stroke();
     } else {
       ctx.translate(2, -12.5);
       ctx.rotate(-0.3);
-      ctx.fillStyle = '#252e3f';
-      ctx.fillRect(-6, -2.5, 13, 4.5);
-      ctx.strokeStyle = 'rgba(176,154,108,0.45)';
-      ctx.lineWidth = 0.9;
-      ctx.strokeRect(-6, -2.5, 13, 4.5);
+      ctx.fillStyle = th.shieldRest;
+      if (cid === 'hero' || cid === 'bandit') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, cid === 'hero' ? 6.8 : 5.8, 3.0, 0, 0, S.TAU);
+        ctx.fill();
+        ctx.strokeStyle = th.shieldRestRim;
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+      } else {
+        ctx.fillRect(-6, -2.5, 13, 4.5);
+        ctx.strokeStyle = th.shieldRestRim;
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(-6, -2.5, 13, 4.5);
+      }
     }
     ctx.restore();
 
@@ -2487,9 +2811,23 @@ S.Renderer = {
 
     ctx.restore();
 
-    /* 头顶血条与处决金环 */
-    if (e.barT > 0 && e.hp < e.hpMax && !e.dead) {
-      this.drawHpBar(ctx, e.x - 30, e.y - e.r - 22, 60, 6, e.hp / e.hpMax, '#b5392f');
+    /* 头顶血条、韧性条与处决金环 */
+    var inCurRoom = !!(S.Game && S.Game.currentRoom && e.room === S.Game.currentRoom);
+    var showBars = !e.dead && (inCurRoom || e.aggroed || e.barT > 0 || e.hp < e.hpMax || e.poise < e.poiseMax || e.state === 'stagger');
+    if (showBars) {
+      var barW = e.type === 'elite' ? 72 : 60;
+      var bx0 = e.x - barW / 2;
+      var hpY = e.y - e.r - 24;
+      var poiseY = e.y - e.r - 15;
+      var poiseRatio = e.poiseMax > 0 ? e.poise / e.poiseMax : 0;
+      var staggerRem = e.state === 'stagger' ? S.clamp(1 - e.t / Math.max(0.01, e.staggerDur || 2), 0, 1) : 0;
+      this.drawHpBar(ctx, bx0, hpY, barW, 6, e.hp / e.hpMax, '#b5392f');
+      this.drawPoiseBar(ctx, bx0, poiseY, barW, 4, poiseRatio, {
+        staggered: e.state === 'stagger',
+        staggerRemain: staggerRem,
+        recovering: e.state !== 'stagger' && e.poise < e.poiseMax && e.poiseT <= 0,
+        time: e.walkT
+      });
     }
     if (e.state === 'stagger') {
       ctx.strokeStyle = 'rgba(255,218,144,' + (0.45 + Math.sin(e.walkT * 8) * 0.35) + ')';
@@ -2695,8 +3033,16 @@ S.Renderer = {
       ctx.stroke();
     }
 
-    if (b.barT > 0 && b.hp < b.hpMax) {
-      this.drawHpBar(ctx, b.x - 48, b.y - b.r - 26, 96, 6, b.hp / b.hpMax, '#b5392f');
+    if (b.active && !b.dead && (b.barT > 0 || b.hp < b.hpMax || b.poise < b.poiseMax || b.state === 'stagger')) {
+      var bPoiseRatio = b.poiseMax > 0 ? b.poise / b.poiseMax : 0;
+      var bStaggerRem = b.state === 'stagger' ? S.clamp(1 - b.t / Math.max(0.01, b.staggerDur || 2.4), 0, 1) : 0;
+      this.drawHpBar(ctx, b.x - 48, b.y - b.r - 28, 96, 6, b.hp / b.hpMax, '#b5392f');
+      this.drawPoiseBar(ctx, b.x - 48, b.y - b.r - 19, 96, 4, bPoiseRatio, {
+        staggered: b.state === 'stagger',
+        staggerRemain: bStaggerRem,
+        recovering: b.state !== 'stagger' && b.poise < b.poiseMax && b.poiseT <= 0,
+        time: b.walkT
+      });
     }
   },
 
