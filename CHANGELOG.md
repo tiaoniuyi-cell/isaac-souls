@@ -25,6 +25,21 @@
 
 ---
 
+## [v0.3.3] - 2026-12-30
+
+### 修复
+- **地牢房间邻接无门堵墙与类以撒树形扩张修复（`js/world.js`）**：
+  - **根因排查**：`v0.3.2` 中 `S.World.attempt()` 允许已存在 2 个及以上相邻房间的空格继续扩张（仅按 `0.5^(adj-1)` 衰减概率），易在第 1 层等紧凑小图形成 2×2 房团并耗尽单邻居（`adj === 1`）死胡同空位；同时 `S.World.assignSpecial()` 仅用 `-8 * (adj - 1)` 软惩罚且保留 `adj >= 2` / 相邻特殊房兜底逻辑，还将 `boss` / `treasure` / `shop` 放在同一份旧快照上计算 `adj`。当 `shop` 等特殊房落入 `adj >= 2` 空格并只连接 `best.parent` 单门时，其余紧邻方向会留下一堵与邻房共用的实墙却没有门（如第 1 层商店与相邻普通房紧贴但无门连通）。
+  - **`S.World.attempt(limit)`**：遵循《以撒的结合》BFS 扩张规则，在扩张普通房时对已有 `adj > 1` 个正交相邻房间的候选格直接 `continue` 放弃，保持基础地牢为无环树形结构并自动补充多轮洗牌重排兜底（`pass < 8`），稳定达到 `roomRange(floor)` 房间数。
+  - **`S.World.assignSpecial()`**：改为每次放置前基于当前实时 `this.grid` 重新扫描 `base` 房间周边空位，强制硬约束 `adj === 1` 且 `!this.touchesSpecial(nx, ny)`（优先非起始房父节点 `nonStartBonus = -100` 与更深 BFS 距离 `dist`），移除所有 `adj >= 2` 或相邻特殊房的违规兜底；任一特殊房无法安放即返回 `false`。
+  - **`S.World.generate(floor, biomeId)`**：联合重试整层生成（最多 240 次，并重采样区间目标数）直至同时满足 `rooms.length ∈ [range.min, range.max]` 且 `assignSpecial() === true`；若重试耗尽则退化为确定性直线树链 + `assignSpecial()` 兜底，彻底杜绝任意正交相邻房间无门贴墙的情况，同时保持随层数 `n` 递增的房间规模。
+
+### 测试与文档
+- 同步更新 `_test/smoke.cjs` 与 `_test/map_audit.cjs` 新增零「相邻无门」实墙与特殊房严格单邻居（`adj === 1`）网格断言。
+- 同步更新 `S.VERSION`（`0.3.3`）、`CHANGELOG.md`、`HANDOVER.md` 与 `README.md`。
+
+---
+
 ## [v0.3.2] - 2026-12-30
 
 ### 新增

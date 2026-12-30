@@ -1,6 +1,6 @@
 # 《灰烬余火 · Ashes Remain》开发交接文档
 
-> **当前版本**：`v0.3.2`（`2026-12-30` · `Ashen Origins`）  
+> **当前版本**：`v0.3.3`（`2026-12-30` · `Ashen Origins`）  
 > **更新日期**：2026-12-30  
 > **项目定位**：类以撒（房间制随机地牢 / 分支路线）× 类魂（体力管理 / 弹反 / 削韧 / 处决 / 传火与灭火终局）的 2D 斜俯视动作肉鸽  
 > **技术栈**：纯离线 HTML5 Canvas 2D（逻辑 `1280×720` + DPR 自适应物理画布）+ 原生 JS 7 模块架构（全局命名空间 `window.S`，零构建工具、100% 兼容双击 `file://` 打开 `index.html`）  
@@ -12,7 +12,7 @@
 ## 1. v0.3.0~v0.3.2 数值体系、出身立绘、韧性条与高清渲染总览
 
 ### 1.1 魂系数值模型与 5 大核心点数（`js/core.js` & `js/entities.js`）
-- **版本源**：`S.VERSION = '0.3.2'`、`S.VERSION_DATE = '2026-12-30'`、`S.VERSION_TAG = 'Ashen Origins'`。
+- **版本源**：`S.VERSION = '0.3.3'`、`S.VERSION_DATE = '2026-12-30'`、`S.VERSION_TAG = 'Ashen Origins'`。
 - **5 大核心点数（`S.ATTRIBUTES`）**：`vigor`（生命 VIG）、`endurance`（耐力 END）、`strength`（力量 STR）、`dexterity`（灵巧 DEX）、`arcane`（感应 ARC）。全 10 点精准还原 `v0.2.0` 基准值，每项点数均驱动 3 项及以上衍生属性（如耐力同时提升生命上限、精力上限、精力回复、伤害减免、移速与强韧度）。
 - **衍生数值计算（`S.Stats.computePlayerStats`）**：输出 `maxHp`、`maxStamina`、`staminaRegen`、`moveSpeed`、`attackSpeed`、`attackPower`、`attackDistance`、`attackRange`、`sectorArea`、`damageReduction`、`poise`、`riposteMul`、`statusBuildup`、`statusProcChance`、`statusHookActive: false`。
 - **感应异常钩子（Hook-only）**：`player.getStatusProcHook()` 暴露当前积蓄值与触发率并在 `playerHitArc` 中透传给敌人 `takeDamage`（记录 `lastStatusHook`），**当前版本尚未激活中毒/出血等实际异常效果**。
@@ -49,9 +49,9 @@
 ### 2.1 JS 全量模块化重构（7 模块严格解耦）
 彻底拆分原单体 `js/main.js` 并清除混合在 `world.js` / `entities.js` 中的绘制代码，形成单向依赖链（`index.html` 按以下顺序加载）：
 
-1. **`js/core.js`**：版本源（`S.VERSION='0.3.2'`、`S.ATTRIBUTES`、`S.CLASSES`、`S.Stats`）、古典暗黑衬线字体栈、数学与颜色工具、可复现 PRNG（`mulberry32`）、WebAudio 合成音效（含传送门与传火/灭火结局和弦）、增强型粒子与新月刀光（`S.fx`）、摄像机（`S.Camera`）、键鼠输入（`S.Input`）及通用暗黑雕花边框（`S.drawFiligreeFrame`）。
+1. **`js/core.js`**：版本源（`S.VERSION='0.3.3'`、`S.ATTRIBUTES`、`S.CLASSES`、`S.Stats`）、古典暗黑衬线字体栈、数学与颜色工具、可复现 PRNG（`mulberry32`）、WebAudio 合成音效（含传送门与传火/灭火结局和弦）、增强型粒子与新月刀光（`S.fx`）、摄像机（`S.Camera`）、键鼠输入（`S.Input`）及通用暗黑雕花边框（`S.drawFiligreeFrame`）。
 2. **`js/biomes.js`**：`S.Biomes` 注册全部 9 大魂系 / 艾尔登法环地图（配色、地板材质、2.5D 墙体雕饰、墙外远景风格、火盆/街灯/烛台风格、环境暗度、区域辉光色、天气粒子、房间命名、传送门排布与分支图谱）。
-3. **`js/world.js`**：纯数据与几何模块 `S.World`（`PITCH=920`、`WALL=40`、`DOOR=200`、按层数约束房间数 `roomRange(floor)`、BFS 邻居衰减扩张、三间单门死胡同特殊房 + `entryDir` 入口朝向、严丝合缝墙体与拐角柱、碰撞与 `eject()` 脱困）。
+3. **`js/world.js`**：纯数据与几何模块 `S.World`（`PITCH=920`、`WALL=40`、`DOOR=200`、按层数约束房间数 `roomRange(floor)`、类以撒 BFS + `adj <= 1` 严格无环树扩张与多轮兜底、三间严格实时单邻居 `adj === 1` 死胡同特殊房 + `entryDir` 入口朝向、整层重试与直线树链兜底、严丝合缝墙体与拐角柱、碰撞与 `eject()` 脱困）。全图满足任意正交相邻房间必有双向门连通（零无门相邻实墙）。
 4. **`js/renderer.js`**：2.5D 斜俯视渲染引擎 `S.Renderer`：
    - **HiDPI 单房间离屏预烘焙缓存**（`getRoomCanvas` / `setRenderScale` / `cacheScale`，按 `genId` 与渲染倍率自动失效清理）：以 `cacheScale`（最高 `2.5×`）高清绘制砖石/木板/大理石/冰砖/黑铁铆钉/灰洲砂纹/焦灰裂石、装饰污迹水洼、特殊房地毯与仪式法阵、起始房石板操作指引（含 `C / Tab 属性面板`）与 2.5D 墙脚环境光遮蔽（AO）。
    - **9 种墙外深渊远景**（洛斯里克高塔、病村毒沼、希芙拉河群星、伊鲁席尔尖顶、熔铁城熔岩河、亚诺尔隆德日落大教堂、灰烬湖青绿古海与古树、无主墓地漆黑墓雾、初始火炉暗环日蚀）。
@@ -97,8 +97,8 @@ node _test/smoke.cjs
 node _test/map_audit.cjs
 ```
 
-- `_test/smoke.cjs`：覆盖版本号、7 模块结构、9 大地图配置与全部主线/双秘境/双结局流程、战斗循环、击退/格挡/弹反/处决/顿帧缓冲、云剑、雾门锁闭、Boss 二阶段、跨层房间约束与死亡返回出身选择重开。
-- `_test/map_audit.cjs`：覆盖全部 9 大区域与 1~8 层共 90 张随机地图、550 万+ 边界采样点的零漏缝/零重叠/门洞碰撞一致性审计。
+- `_test/smoke.cjs`：覆盖版本号（`0.3.3`）、7 模块结构、9 大地图配置与全部主线/双秘境/双结局流程、战斗循环、击退/格挡/弹反/处决/顿帧缓冲、云剑、雾门锁闭、Boss 二阶段、跨层房间约束、正交相邻房间零无门实墙/特殊房单邻居校验与死亡返回出身选择重开。
+- `_test/map_audit.cjs`：覆盖全部 9 大区域与 1~8 层共 90 张随机地图、550 万+ 边界采样点的零漏缝/零重叠/门洞碰撞一致性审计，以及全图相邻房间零无门实墙与特殊房单邻居（`adj === 1`）不变量校验。
 - `_test/diag.html`：真浏览器（Edge/Chrome）打开自动执行 Canvas DPR 物理像素尺寸校验与换算后的像素级读写、9 大地图亮度可读性、亚诺尔隆德三门、初始火炉结局、死亡返回 `class_select` 重开与 `< 16ms` 单帧耗时自检。
 - `_test/shot.html?biome=<id>&scene=<scene>`：快速切区域/切场景视觉核对页。
 

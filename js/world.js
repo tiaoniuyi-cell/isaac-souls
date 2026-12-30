@@ -102,7 +102,7 @@ S.World = {
     return room;
   },
 
-  /* 一次随机的房间扩张尝试（BFS + 邻居衰减概率规则） */
+  /* 一次随机的房间扩张尝试（类以撒 BFS + 严格 adj <= 1 无环树规则） */
   attempt: function (limit) {
     var cap = Math.max(1, limit || this.MAX_ROOMS);
     var rooms = [];
@@ -112,40 +112,38 @@ S.World = {
     rooms.push(start);
     grid[this.key(0, 0)] = start;
 
-    var queue = [start];
-    var qi = 0;
     var dirs = this.DIRS;
+    var pass = 0;
 
-    while (qi < queue.length && rooms.length < cap) {
-      var room = queue[qi++];
-      var order = this.shuffle(dirs);
-      for (var i = 0; i < order.length && rooms.length < cap; i++) {
-        var d = order[i];
-        var nx = room.gx + d.dx;
-        var ny = room.gy + d.dy;
-        var k = this.key(nx, ny);
-        if (grid[k]) continue;
+    while (rooms.length < cap && pass < 8) {
+      var queue = pass === 0 ? [start] : this.shuffle(rooms);
+      var qi = 0;
+      while (qi < queue.length && rooms.length < cap) {
+        var room = queue[qi++];
+        var order = this.shuffle(dirs);
+        for (var i = 0; i < order.length && rooms.length < cap; i++) {
+          var d = order[i];
+          var nx = room.gx + d.dx;
+          var ny = room.gy + d.dy;
+          var k = this.key(nx, ny);
+          if (grid[k]) continue;
 
-        /* 邻居越多，生成概率按 0.5^(adj-1) 衰减 */
-        var adj = 0;
-        for (var j = 0; j < dirs.length; j++) {
-          if (grid[this.key(nx + dirs[j].dx, ny + dirs[j].dy)]) adj++;
-        }
-        var p = this.SIDE_CHANCE * Math.pow(0.5, Math.max(0, adj - 1));
-        if (Math.random() >= p) continue;
+          /* 以撒核心规则：候选格已有超过 1 个相邻房间时严格放弃，保持无环树拓扑 */
+          var adj = 0;
+          for (var j = 0; j < dirs.length; j++) {
+            if (grid[this.key(nx + dirs[j].dx, ny + dirs[j].dy)]) adj++;
+          }
+          if (adj > 1) continue;
+          if (Math.random() >= this.SIDE_CHANCE) continue;
 
-        var nr = this.makeRoom(nx, ny, 'normal');
-        rooms.push(nr);
-        grid[k] = nr;
-        queue.push(nr);
-
-        for (var m = 0; m < dirs.length; m++) {
-          var dd = dirs[m];
-          var nb = grid[this.key(nx + dd.dx, ny + dd.dy)];
-          if (!nb) continue;
-          this.connect(nr, dd.k, nb, dd.o);
+          var nr = this.makeRoom(nx, ny, 'normal');
+          rooms.push(nr);
+          grid[k] = nr;
+          queue.push(nr);
+          this.connect(nr, d.o, room, d.k);
         }
       }
+      pass++;
     }
 
     return { rooms: rooms, grid: grid, start: start };
@@ -181,24 +179,6 @@ S.World = {
     this.MIN_ROOMS = range.min;
     this.MAX_ROOMS = range.max;
 
-    var target = S.randInt(range.min, range.max);
-    var best = null;
-    for (var i = 0; i < 120; i++) {
-      var res = this.attempt(target);
-      if (!best || res.rooms.length > best.rooms.length) best = res;
-      if (res.rooms.length >= target) break;
-    }
-    if (best.rooms.length < range.min) {
-      for (var j = 0; j < 120; j++) {
-        var res2 = this.attempt(range.max);
-        if (res2.rooms.length > best.rooms.length) best = res2;
-        if (res2.rooms.length >= range.min) break;
-      }
-    }
-
-    this.rooms = best.rooms;
-    this.grid = best.grid;
-    this.startRoom = best.start;
     this.bossRoom = null;
     this.treasureRoom = null;
     this.shopRoom = null;
@@ -209,15 +189,52 @@ S.World = {
     this.spawns = [];
     this.item = null;
 
-    this.assignSpecial();
+    var target = S.randInt(range.min, range.max);
+    var ok = false;
+    for (var i = 0; i < 240; i++) {
+      if (i > 0 && i % 20 === 0) target = S.randInt(range.min, range.max);
+      var res = this.attempt(target);
+      if (res.rooms.length < range.min || res.rooms.length > range.max) continue;
+      this.rooms = res.rooms;
+      this.grid = res.grid;
+      this.startRoom = res.start;
+      if (this.assignSpecial()) {
+        ok = true;
+        break;
+      }
+    }
+
+    if (!ok) {
+      var fallbackLen = S.clamp(target, range.min, range.max);
+      if (fallbackLen < 4) fallbackLen = 4;
+      var fbRooms = [];
+      var fbGrid = Object.create(null);
+      var fbStart = this.makeRoom(0, 0, 'start');
+      fbStart.visited = true;
+      fbRooms.push(fbStart);
+      fbGrid[this.key(0, 0)] = fbStart;
+      var prev = fbStart;
+      for (var fx = 1; fx < fallbackLen; fx++) {
+        var fr = this.makeRoom(fx, 0, 'normal');
+        fbRooms.push(fr);
+        fbGrid[this.key(fx, 0)] = fr;
+        this.connect(fr, 'w', prev, 'e');
+        prev = fr;
+      }
+      this.rooms = fbRooms;
+      this.grid = fbGrid;
+      this.startRoom = fbStart;
+      this.assignSpecial();
+    }
+
     this.computeBounds();
     this.buildWalls();
     this.placeContent();
   },
 
-  /* 挂载三间单门死胡同特殊房：Boss 房 / 宝箱房 / 商店（彼此不相邻） */
+  /* 挂载三间单门死胡同特殊房：Boss 房 / 宝箱房 / 商店（实时单邻居且彼此不相邻） */
   assignSpecial: function () {
-    var i, j, t;
+    var i, j, m, t;
     var base = this.rooms.slice();
     var start = this.startRoom;
     var b = this.biome();
@@ -236,73 +253,50 @@ S.World = {
 
     this.bfsDistances(start, base);
 
-    var cands = [];
-    var seen = Object.create(null);
-    for (i = 0; i < base.length; i++) {
-      var room = base[i];
-      for (j = 0; j < this.DIRS.length; j++) {
-        var d = this.DIRS[j];
-        var nx = room.gx + d.dx;
-        var ny = room.gy + d.dy;
-        var k = this.key(nx, ny);
-        if (this.grid[k] || seen[k]) continue;
-        seen[k] = true;
-
-        var adj = 0;
-        var bestParent = null;
-        for (var m = 0; m < this.DIRS.length; m++) {
-          var dd = this.DIRS[m];
-          var nr = this.grid[this.key(nx + dd.dx, ny + dd.dy)];
-          if (!nr) continue;
-          adj++;
-          if (!bestParent || nr.dist > bestParent.dist) bestParent = nr;
-        }
-        if (!bestParent) continue;
-        cands.push({ gx: nx, gy: ny, adj: adj, parent: bestParent, dist: bestParent.dist, used: false });
-      }
-    }
-
     var types = ['boss', 'treasure', 'shop'];
     for (t = 0; t < types.length; t++) {
+      var type = types[t];
       var best = null;
       var bestScore = -1e9;
 
-      for (i = 0; i < cands.length; i++) {
-        var c = cands[i];
-        if (c.used || this.touchesSpecial(c.gx, c.gy)) continue;
-        var nonStartBonus = c.parent === start ? -25 : 0;
-        var score = c.dist * 10 - (c.adj - 1) * 8 + nonStartBonus;
-        if (score > bestScore) { bestScore = score; best = c; }
-      }
-      if (!best) {
-        for (i = 0; i < cands.length; i++) {
-          var c2 = cands[i];
-          if (c2.used) continue;
-          var score2 = c2.dist * 10 - (c2.adj - 1) * 8 + (c2.parent === start ? -25 : 0);
-          if (score2 > bestScore) { bestScore = score2; best = c2; }
+      for (i = 0; i < base.length; i++) {
+        var room = base[i];
+        for (j = 0; j < this.DIRS.length; j++) {
+          var d = this.DIRS[j];
+          var nx = room.gx + d.dx;
+          var ny = room.gy + d.dy;
+          var k = this.key(nx, ny);
+          if (this.grid[k]) continue;
+
+          var adj = 0;
+          for (m = 0; m < this.DIRS.length; m++) {
+            var dd = this.DIRS[m];
+            if (this.grid[this.key(nx + dd.dx, ny + dd.dy)]) adj++;
+          }
+          if (adj !== 1) continue;
+          if (this.touchesSpecial(nx, ny)) continue;
+
+          var nonStartBonus = room === start ? -100 : 0;
+          var score = room.dist * 10 + nonStartBonus;
+          if (score > bestScore) {
+            bestScore = score;
+            best = { gx: nx, gy: ny, parent: room, dir: d };
+          }
         }
       }
-      if (!best) break;
-      best.used = true;
 
-      var sroom = this.makeRoom(best.gx, best.gy, types[t]);
+      if (!best) return false;
+
+      var sroom = this.makeRoom(best.gx, best.gy, type);
       this.rooms.push(sroom);
       this.grid[this.key(best.gx, best.gy)] = sroom;
+      this.connect(sroom, best.dir.o, best.parent, best.dir.k);
+      sroom.entryDir = best.dir.o;
 
-      var pdx = best.gx - best.parent.gx;
-      var pdy = best.gy - best.parent.gy;
-      for (j = 0; j < this.DIRS.length; j++) {
-        if (this.DIRS[j].dx === pdx && this.DIRS[j].dy === pdy) {
-          this.connect(sroom, this.DIRS[j].o, best.parent, this.DIRS[j].k);
-          sroom.entryDir = this.DIRS[j].o;
-          break;
-        }
-      }
-
-      if (types[t] === 'boss') {
+      if (type === 'boss') {
         sroom.name = (names && names.boss) || '王座厅';
         this.bossRoom = sroom;
-      } else if (types[t] === 'treasure') {
+      } else if (type === 'treasure') {
         sroom.name = (names && names.treasure) || '宝箱房';
         this.treasureRoom = sroom;
       } else {
@@ -312,6 +306,7 @@ S.World = {
     }
 
     this.bfsDistances(start, this.rooms);
+    return true;
   },
 
   bfsDistances: function (start, list) {

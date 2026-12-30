@@ -4,7 +4,7 @@
  * ===================================================================== */
 var S = (window.S = window.S || {});
 
-S.VERSION = '0.3.2';
+S.VERSION = '0.3.3';
 S.VERSION_DATE = '2026-12-30';
 S.VERSION_TAG = 'Ashen Origins';
 S.versionLabel = function () { return 'v' + S.VERSION; };

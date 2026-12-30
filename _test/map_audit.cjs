@@ -51,7 +51,7 @@ const HALF = W.WALL / 2;
 const ROUNDS = 90;
 
 console.log('【逐房间审计：' + ROUNDS + ' 张地图（覆盖全部 ' + BIOMES.length + ' 大区域与 1~8 层）】');
-let gapBad = 0, overlapBad = 0, doorBad = 0, solidBad = 0;
+let gapBad = 0, overlapBad = 0, doorBad = 0, solidBad = 0, adjNoDoorBad = 0, specialAdjBad = 0;
 let sampled = 0;
 let worst = null;
 
@@ -86,9 +86,37 @@ for (let round = 0; round < ROUNDS; round++) {
 
   for (const room of W.rooms) {
     for (const d of W.DIRS) {
+      const nb = W.grid[W.key(room.gx + d.dx, room.gy + d.dy)];
+      if (nb && (!room.doors[d.k] || !nb.doors[d.o])) {
+        adjNoDoorBad++;
+        if (!worst) worst = ['adj-no-door', biomeId, fl, room.gx, room.gy, d.k];
+      }
       if (!room.doors[d.k]) continue;
-      const nb = W.grid[(room.gx + d.dx) + ',' + (room.gy + d.dy)];
       if (!nb || !nb.doors[d.o]) gapBad++;
+    }
+  }
+
+  const specials = [W.bossRoom, W.treasureRoom, W.shopRoom];
+  for (const sr of specials) {
+    if (!sr) {
+      specialAdjBad++;
+      if (!worst) worst = ['missing-special', biomeId, fl];
+      continue;
+    }
+    let doorsCount = 0;
+    let gridAdjCount = 0;
+    let touchesSpecial = false;
+    for (const d of W.DIRS) {
+      if (sr.doors[d.k]) doorsCount++;
+      const nb = W.grid[W.key(sr.gx + d.dx, sr.gy + d.dy)];
+      if (nb) {
+        gridAdjCount++;
+        if (specials.indexOf(nb) >= 0) touchesSpecial = true;
+      }
+    }
+    if (doorsCount !== 1 || gridAdjCount !== 1 || touchesSpecial) {
+      specialAdjBad++;
+      if (!worst) worst = ['special-adj', biomeId, fl, sr.type, doorsCount, gridAdjCount, touchesSpecial];
     }
   }
 
@@ -104,6 +132,8 @@ for (let round = 0; round < ROUNDS; round++) {
 
 console.log('  采样点：' + sampled);
 assert(gapBad === 0, '门成对连通，房间内部无墙');
+assert(adjNoDoorBad === 0, '正交相邻房间之间无无门贴墙' + (adjNoDoorBad ? '（' + adjNoDoorBad + ' 处）' : ''));
+assert(specialAdjBad === 0, '特殊房间均存在、单门且网格正交邻接数严格为 1 且互不接触' + (specialAdjBad ? '（' + specialAdjBad + ' 处）' : ''));
 assert(solidBad === 0, '墙带没有漏缝' + (solidBad ? '（' + solidBad + ' 处）' : ''));
 assert(overlapBad === 0, '墙体 / 石柱没有重叠' + (overlapBad ? '（' + overlapBad + ' 处）' : ''));
 assert(doorBad === 0, '门洞处确实没有墙' + (doorBad ? '（' + doorBad + ' 处）' : ''));

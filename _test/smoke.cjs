@@ -112,6 +112,26 @@ function doorsOf(room) {
   return W.DIRS.filter(d => room.doors[d.k]).map(d => d.k);
 }
 
+function gridAdjCount(room) {
+  let c = 0;
+  for (const d of W.DIRS) {
+    if (W.grid[W.key(room.gx + d.dx, room.gy + d.dy)]) c++;
+  }
+  return c;
+}
+
+function hasNoDoorlessAdjacentWall() {
+  for (const r of W.rooms) {
+    for (const d of W.DIRS) {
+      const nb = W.grid[W.key(r.gx + d.dx, r.gy + d.dy)];
+      if (nb && (r.doors[d.k] !== true || nb.doors[d.o] !== true || r.links.indexOf(nb) < 0)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function putPlayerIn(room, dx, dy) {
   const p = game.player;
   p.x = room.cx + (dx || 0);
@@ -154,7 +174,7 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.3.2', '当前发布版本号为 0.3.2（' + S.VERSION + '）');
+  assert(S.VERSION === '0.3.3', '当前发布版本号为 0.3.3（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
   assert(S.versionLabel() === 'v' + S.VERSION, '版本显示标签正确（' + S.versionLabel() + '）');
@@ -215,6 +235,7 @@ try {
 
   const specials = [W.bossRoom, W.treasureRoom, W.shopRoom];
   assert(specials.every(r => doorsOf(r).length === 1), '三间特殊房都只开一扇门');
+  assert(specials.every(r => gridAdjCount(r) === 1), '三间特殊房在网格上均仅有 1 个正交相邻房间');
   assert(specials.every(r => r.links.length === 1 && specials.indexOf(r.links[0]) < 0),
     '特殊房只和一间普通房相连');
   assert(specials.every(r => !r.links.some(nb => specials.indexOf(nb) >= 0)), '特殊房间之间不相连');
@@ -234,6 +255,7 @@ try {
     }
   }
   assert(doorPairOk, '相邻房间之间的门成对出现');
+  assert(hasNoDoorlessAdjacentWall(), '网格上任意正交相邻房间之间均存在双向门与连通关系（无无门贴墙）');
 
   const seen = new Set([W.startRoom]);
   const q = [W.startRoom];
@@ -763,6 +785,8 @@ try {
 
   let floorRangeOk = true;
   let floorSpecialOk = true;
+  let floorSpecialGridAdjOk = true;
+  let floorAdjDoorOk = true;
   let floorReachOk = true;
   const avgByFloor = {};
   for (const fl of [1, 2, 3, 5, 8]) {
@@ -774,10 +798,14 @@ try {
       const cnt = W.rooms.length;
       totalRooms += cnt;
       if (cnt < rg.min + 3 || cnt > rg.max + 3) floorRangeOk = false;
+      if (!hasNoDoorlessAdjacentWall()) floorAdjDoorOk = false;
       const sp = [W.bossRoom, W.treasureRoom, W.shopRoom];
-      if (!sp.every(Boolean)) { floorSpecialOk = false; continue; }
+      if (!sp.every(Boolean)) { floorSpecialOk = false; floorSpecialGridAdjOk = false; continue; }
       if (!sp.every(r => doorsOf(r).length === 1 && r.links.length === 1 && sp.indexOf(r.links[0]) < 0)) {
         floorSpecialOk = false;
+      }
+      if (!sp.every(r => gridAdjCount(r) === 1)) {
+        floorSpecialGridAdjOk = false;
       }
       const vis = new Set([W.startRoom]);
       const bfs = [W.startRoom];
@@ -791,6 +819,8 @@ try {
   }
   assert(floorRangeOk, '1/2/3/5/8 层采样地图房间总数全部严格落在各层区间内');
   assert(floorSpecialOk, '各层特殊房间仍保持单门死胡同且互不相连');
+  assert(floorSpecialGridAdjOk, '各层特殊房间在网格上均仅有 1 个正交相邻房间');
+  assert(floorAdjDoorOk, '各层采样地图中所有正交相邻房间之间均存在双向门与连通关系（无无门贴墙）');
   assert(floorReachOk, '各层地图全部房间连通可达');
   assert(avgByFloor[1] < avgByFloor[3] && avgByFloor[3] < avgByFloor[5],
     '房间平均数量随层数递增（F1=' + avgByFloor[1].toFixed(1) + ', F3=' + avgByFloor[3].toFixed(1) + ', F5=' + avgByFloor[5].toFixed(1) + '）');
