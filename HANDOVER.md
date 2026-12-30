@@ -4,8 +4,8 @@
 > **更新日期**：2026-12-30  
 > **项目定位**：类以撒（房间制随机地牢 / 分支路线）× 类魂（体力管理 / 弹反 / 削韧 / 处决 / 传火与灭火终局）的 2D 斜俯视动作肉鸽  
 > **技术栈**：纯离线 HTML5 Canvas 2D（逻辑 `1280×720` + DPR 自适应物理画布）+ 原生 JS 7 模块架构（全局命名空间 `window.S`，零构建工具、100% 兼容双击 `file://` 打开 `index.html`）  
-> **版本日志**：完整逐版本记录与发版 3 步流程见 `CHANGELOG.md`（单一版本源在 `js/core.js` 顶部）  
-> **远端仓库**：GitHub `tiaoniuyi-cell/isaac-souls`（`main` 分支，远端含 `v0.2.0.rar` 历史归档包，同步时须保留）；本地目录未初始化 `.git`（无本地 `git.exe`）。
+> **版本日志**：完整逐版本记录与发版 4 步流程（含每版本必发 GitHub Release 规范）见 `CHANGELOG.md`（单一版本源在 `js/core.js` 顶部）  
+> **远端仓库**：GitHub `tiaoniuyi-cell/isaac-souls`（`main` 分支，远端含 `v0.2.0.rar` 历史归档包，同步时须保留；每次版本推送后须同步创建对应 `vX.Y.Z` Release）；本地目录未初始化 `.git`（无本地 `git.exe`）。
 
 ---
 
