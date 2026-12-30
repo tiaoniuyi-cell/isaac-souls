@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>灰烬余火 · 场景预览</title>
+<link rel="stylesheet" href="../style.css">
+<style>
+  html, body { overflow: hidden; }
+  body { display: block; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; aspect-ratio: auto; box-shadow: none; }
+  #game { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="1280" height="720"></canvas></div>
+<script src="../js/core.js"></script>
+<script src="../js/biomes.js"></script>
+<script src="../js/world.js"></script>
+<script src="../js/renderer.js"></script>
+<script src="../js/entities.js"></script>
+<script src="../js/hud.js"></script>
+<script src="../js/game.js"></script>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var scene = q.get('scene') || 'title';
+  var biomeId = q.get('biome') || 'lothric';
+  if (scene === 'title') return;
+
+  function camera() { S.Camera.snap(S.Game.player.x, S.Game.player.y, S.Game.bounds()); }
+
+  function setup() {
+    var g = S.Game;
+    var w = S.World;
+    g.startRun(biomeId);
+    g.msgs.length = 0;
+
+    if (scene === 'start') {
+      g.currentRoom = w.startRoom;
+      g.player.x = w.playerStart.x;
+      g.player.y = w.playerStart.y + 24;
+      g.player.face = -Math.PI / 2;
+      g.banner.t = 1.2;
+      camera();
+
+    } else if (scene === 'doors') {
+      var r = w.startRoom;
+      var side = r.doors.e ? 'e' : (r.doors.s ? 's' : (r.doors.w ? 'w' : 'n'));
+      var d = w.doorRect(r, side);
+      g.currentRoom = r;
+      g.player.x = d.x + d.w / 2;
+      g.player.y = d.y + d.h / 2;
+      g.banner = null;
+      camera();
+
+    } else if (scene === 'fight') {
+      var fr = null;
+      for (var i = 0; i < w.rooms.length; i++) {
+        if (w.rooms[i].type === 'normal' && w.rooms[i].enemies.length >= 2) { fr = w.rooms[i]; break; }
+      }
+      if (!fr) fr = w.rooms[1] || w.startRoom;
+      fr.visited = true;
+      g.currentRoom = fr;
+      g.cloudSword = true;
+      g.player.x = fr.cx - 140;
+      g.player.y = fr.cy + 36;
+      g.player.face = -0.2;
+      g.player.hp = 82;
+      g.hpGhost = 104;
+      g.hpGhostWait = 9;
+      g.banner.t = 1.2;
+      camera();
+      var near = g.enemies.filter(function (e) { return e.room === fr; }).slice(0, 3);
+      for (var k = 0; k < near.length; k++) {
+        near[k].x = fr.cx + 45 + k * 60;
+        near[k].y = fr.cy - 35 + k * 65;
+        near[k].barT = 9;
+        near[k].hp = near[k].hpMax * (0.4 + k * 0.2);
+      }
+      if (near[0]) { near[0].state = 'windup'; near[0].t = 0.25; near[0].windup = 9; near[0].face = Math.PI; }
+
+    } else if (scene === 'shop') {
+      var sr = w.shopRoom || w.rooms[1] || w.startRoom;
+      sr.visited = true;
+      g.currentRoom = sr;
+      g.player.x = sr.cx;
+      g.player.y = sr.cy + 140;
+      g.banner.t = 1.2;
+      camera();
+
+    } else if (scene === 'treasure') {
+      var tr = w.treasureRoom || w.rooms[1] || w.startRoom;
+      tr.visited = true;
+      g.currentRoom = tr;
+      g.player.x = tr.cx;
+      g.player.y = tr.cy + 150;
+      g.banner.t = 1.2;
+      camera();
+
+    } else if (scene === 'boss') {
+      var br = w.bossRoom;
+      br.visited = true;
+      g.currentRoom = br;
+      g.player.x = br.cx - 210;
+      g.player.y = br.cy + 35;
+      g.player.face = 0;
+      g.player.invuln = 1;
+      camera();
+      g.boss.x = br.cx + 95;
+      g.boss.y = br.cy;
+      g.boss.face = Math.PI;
+      g.boss.phase = 2;
+      g.boss.hp = 260;
+      g.startBossFight();
+      g.bossHpGhost = 340;
+      g.bossHpGhostWait = 9;
+      g.msgs.length = 0;
+      g.banner = null;
+
+    } else if (scene === 'portals' || scene === 'stairs') {
+      var br2 = w.bossRoom;
+      br2.visited = true;
+      g.currentRoom = br2;
+      g.bossActive = true;
+      g.boss.active = true;
+      g.boss.hp = 1;
+      g.boss.takeDamage(10, 10, g.player.x, g.player.y, {});
+      g.boss.deathT = 9;
+      S.fx.clear();
+      g.player.x = br2.cx;
+      g.player.y = br2.cy + 150;
+      g.player.face = -Math.PI / 2;
+      g.banner = null;
+      g.msgs.length = 0;
+      camera();
+
+    } else if (scene === 'ending_choice') {
+      var br3 = w.bossRoom;
+      br3.visited = true;
+      g.currentRoom = br3;
+      g.player.x = br3.cx;
+      g.player.y = br3.cy + 110;
+      g.bossActive = true;
+      g.boss.active = true;
+      g.boss.hp = 1;
+      g.boss.takeDamage(10, 10, g.player.x, g.player.y, {});
+      g.boss.deathT = 9;
+      S.fx.clear();
+      camera();
+      g.openEndingChoice();
+      g.endingChoiceT = 1.0;
+
+    } else if (scene === 'victory_link' || scene === 'victory_extinguish') {
+      g.route = ['lothric', 'siofra', 'irithyll', 'anor_londo', 'ash_lake', 'kiln'];
+      g.kills = 42;
+      g.souls = 4850;
+      g.time = 612;
+      g.chooseEnding(scene === 'victory_link' ? 'link' : 'extinguish');
+      g.victoryT = 2.0;
+
+    } else if (scene === 'dead') {
+      g.route = ['lothric', 'blighttown', 'iron_keep'];
+      g.player.hp = 1;
+      g.player.takeDamage(50, g.player.x + 40, g.player.y, {});
+      g.state = 'dead';
+      g.deadT = 2;
+      g.hurtFlash = 0;
+      g.hpGhost = 0;
+      g.time = 183;
+      g.kills = 12;
+      g.souls = 740;
+      camera();
+    }
+  }
+  if (document.readyState === 'complete') setup();
+  else window.addEventListener('load', setup);
+})();
+</script>
+</body>
+</html>

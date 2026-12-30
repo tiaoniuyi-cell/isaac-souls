@@ -1,0 +1,936 @@
+/* 无头冒烟测试：用假的 canvas/DOM 跑完整游戏循环，覆盖 7 模块架构、9 大魂系地图分支与双结局 */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+
+/* ---------------- DOM 桩 ---------------- */
+function makeGradient() {
+  return { addColorStop() {} };
+}
+
+function makeCtx(canvas) {
+  const gradient = makeGradient();
+  const store = {};
+  return new Proxy(store, {
+    get(t, prop) {
+      if (prop in t) return t[prop];
+      if (prop === 'measureText') return (s) => ({ width: String(s).length * 9 });
+      if (prop === 'createLinearGradient' || prop === 'createRadialGradient' || prop === 'createPattern') return () => gradient;
+      if (prop === 'canvas') return canvas;
+      return () => undefined;
+    },
+    set(t, prop, value) {
+      t[prop] = value;
+      return true;
+    }
+  });
+}
+
+function makeCanvas() {
+  const canvas = {
+    width: 0,
+    height: 0,
+    style: {},
+    addEventListener() {},
+    getBoundingClientRect() { return { left: 0, top: 0, width: 1280, height: 720 }; }
+  };
+  const ctx = makeCtx(canvas);
+  canvas.getContext = () => ctx;
+  return canvas;
+}
+
+global.window = global;
+global.document = {
+  readyState: 'complete',
+  createElement(tag) {
+    if (tag === 'canvas') return makeCanvas();
+    return { style: {}, addEventListener() {}, appendChild() {} };
+  },
+  getElementById() { return makeCanvas(); },
+  addEventListener() {}
+};
+global.addEventListener = () => {};
+global.requestAnimationFrame = () => 0;
+global.performance = { now: () => Date.now() };
+
+global.__SOULS_TEST__ = true;
+
+/* ---------------- 载入全部 7 个模块 ---------------- */
+const MODULES = ['core.js', 'biomes.js', 'world.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js'];
+for (const f of MODULES) {
+  vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), { filename: f });
+}
+
+const S = global.S;
+const W = S.World;
+const B = S.Biomes;
+const game = S.Game;
+
+let failures = 0;
+function assert(cond, msg) {
+  if (!cond) {
+    failures++;
+    console.error('  ✗ ' + msg);
+  } else {
+    console.log('  ✓ ' + msg);
+  }
+}
+
+function frame(n, fn) {
+  for (let i = 0; i < n; i++) {
+    if (fn) fn(i);
+    game.update(1 / 60);
+    game.draw();
+    S.Input.endFrame();
+  }
+}
+
+function aimAt(x, y) {
+  S.Input.mouse.x = S.clamp(x - S.Camera.ox, 0, S.W);
+  S.Input.mouse.y = S.clamp(y - S.Camera.oy, 0, S.H);
+}
+
+function clearKeys() {
+  for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight']) S.Input.keys[k] = false;
+}
+
+function steer(p, tx, ty) {
+  const dx = tx - p.x, dy = ty - p.y;
+  S.Input.keys['KeyD'] = dx > 25;
+  S.Input.keys['KeyA'] = dx < -25;
+  S.Input.keys['KeyS'] = dy > 25;
+  S.Input.keys['KeyW'] = dy < -25;
+}
+
+function finite(v) { return typeof v === 'number' && isFinite(v); }
+
+function doorsOf(room) {
+  return W.DIRS.filter(d => room.doors[d.k]).map(d => d.k);
+}
+
+function putPlayerIn(room, dx, dy) {
+  const p = game.player;
+  p.x = room.cx + (dx || 0);
+  p.y = room.cy + (dy || 0);
+  p.dead = false;
+  p.hp = p.hpMax;
+  p.st = p.stMax;
+  p.state = 'idle';
+  p.t = 0;
+  p.vx = 0;
+  p.vy = 0;
+  p.attack = null;
+  p.riposteTarget = null;
+  game.currentRoom = room;
+  S.Camera.snap(p.x, p.y, game.bounds());
+}
+
+function killRoom(room) {
+  for (const e of game.enemies) {
+    if (!e.dead && e.room === room) e.takeDamage(99999, 99, e.x - 30, e.y, {});
+  }
+}
+
+function killCurrentBoss() {
+  const br = W.bossRoom;
+  putPlayerIn(br, -140, 0);
+  game.bossActive = true;
+  game.boss.active = true;
+  game.boss.hp = 5;
+  game.player.invuln = 1;
+  const ang = Math.atan2(game.boss.y - game.player.y, game.boss.x - game.player.x);
+  game.playerHitArc(game.player, ang, 220, 2.5, 50, 50, []);
+  frame(20, () => { game.player.invuln = 1; });
+}
+
+try {
+  const canvas = document.createElement('canvas');
+  game.init(canvas);
+
+  console.log('【版本号与模块化结构】');
+  assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
+    '版本号符合 SemVer 格式（' + S.VERSION + '）');
+  assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
+    '版本日期格式正确（' + S.VERSION_DATE + '）');
+  assert(S.versionLabel() === 'v' + S.VERSION, '版本显示标签正确（' + S.versionLabel() + '）');
+  const changelogPath = path.join(ROOT, 'CHANGELOG.md');
+  const changelogText = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
+  assert(changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
+    'CHANGELOG.md 包含当前版本条目（v' + S.VERSION + '）');
+  assert(S.Biomes && S.World && S.Renderer && S.HUD && S.Game && S.Player && S.Boss,
+    '全部 7 个模块正确挂载至 window.S');
+  assert(!fs.existsSync(path.join(ROOT, 'js', 'main.js')), '已清理旧版单体 js/main.js');
+
+  console.log('【九大魂系经典地图配置】');
+  const expectedNames = {
+    lothric: '洛斯里克高墙',
+    blighttown: '病村',
+    siofra: '希芙拉河',
+    irithyll: '冷冽谷的伊鲁席尔',
+    iron_keep: '熔铁城',
+    anor_londo: '亚诺尔隆德',
+    ash_lake: '灰烬湖',
+    untended_graves: '无主墓地',
+    kiln: '初始火炉'
+  };
+  const allBiomes = B.all();
+  assert(allBiomes.length === 9, '共注册 9 大经典地图（' + allBiomes.length + '）');
+  assert(Object.keys(expectedNames).every(id => B.get(id).name === expectedNames[id]),
+    '9 大地图中文命名与约定完全一致');
+  assert(allBiomes.every(b => b.palette && b.palette.voidStyle && b.palette.floorStyle && b.palette.wallStyle && b.palette.torchStyle && b.palette.weather),
+    '全部 9 大地图均具备完整视觉配色、建筑、灯火与天气配置');
+  assert(B.get('lothric').next.join(',') === 'blighttown,siofra', '第 1 层洛斯里克高墙分支指向病村与希芙拉河');
+  assert(B.get('blighttown').next.join(',') === 'irithyll,iron_keep' && B.get('siofra').next.join(',') === 'irithyll,iron_keep',
+    '第 2 层双分支均通往冷冽谷的伊鲁席尔与熔铁城');
+  assert(B.get('irithyll').next.join(',') === 'anor_londo' && B.get('iron_keep').next.join(',') === 'anor_londo',
+    '第 3 层双分支均汇合至第 4 层亚诺尔隆德');
+  assert(B.get('anor_londo').next.join(',') === 'ash_lake,kiln,untended_graves',
+    '第 4 层亚诺尔隆德同时开启灰烬湖、初始火炉、无主墓地三门');
+  assert(B.get('ash_lake').isSecret && B.get('untended_graves').isSecret, '灰烬湖与无主墓地标记为秘境');
+  assert(B.get('ash_lake').next.join(',') === 'kiln' && B.get('untended_graves').next.join(',') === 'kiln',
+    '双秘境击败 Boss 后均直通初始火炉');
+  assert(B.get('kiln').isFinale && B.get('kiln').next.length === 0, '初始火炉为第 5 层终焉关卡');
+
+  console.log('【地图生成规则】');
+  const r1 = W.roomRange(1);
+  assert(W.floor === 1 && W.biomeId === 'lothric', '初始生成为第 1 层洛斯里克高墙');
+  assert(W.MIN_ROOMS === r1.min && W.MAX_ROOMS === r1.max,
+    '第 1 层基础房间范围与 roomRange(1) 一致（' + r1.min + '~' + r1.max + '）');
+  assert(W.rooms.length >= r1.min + 3 && W.rooms.length <= r1.max + 3,
+    '第 1 层总房间数量在 ' + (r1.min + 3) + '~' + (r1.max + 3) + ' 之间（' + W.rooms.length + '）');
+  assert(W.bossRoom && W.treasureRoom && W.shopRoom, '宝箱房 / 商店 / Boss 房都已生成');
+  assert(W.bossRoom !== W.startRoom && W.treasureRoom !== W.startRoom && W.shopRoom !== W.startRoom,
+    '特殊房间不是起始房间');
+  assert(W.bossRoom !== W.treasureRoom && W.bossRoom !== W.shopRoom && W.treasureRoom !== W.shopRoom,
+    '三个特殊房间互不相同');
+  assert(W.bossRoom.type === 'boss' && W.treasureRoom.type === 'treasure' && W.shopRoom.type === 'shop',
+    '特殊房间类型正确');
+  assert(W.rooms.every(r => Math.abs(r.w - r.h) < 1e-6 && Math.abs(r.w - (W.PITCH - W.WALL)) < 1e-6),
+    '所有房间都是相同大小的正方形');
+
+  const specials = [W.bossRoom, W.treasureRoom, W.shopRoom];
+  assert(specials.every(r => doorsOf(r).length === 1), '三间特殊房都只开一扇门');
+  assert(specials.every(r => r.links.length === 1 && specials.indexOf(r.links[0]) < 0),
+    '特殊房只和一间普通房相连');
+  assert(specials.every(r => !r.links.some(nb => specials.indexOf(nb) >= 0)), '特殊房间之间不相连');
+
+  assert(W.item && W.item.type === 'cloudsword' && !W.item.taken, '宝箱房里刷出了云剑');
+  assert(W.item.x > W.treasureRoom.x0 && W.item.x < W.treasureRoom.x1 &&
+    W.item.y > W.treasureRoom.y0 && W.item.y < W.treasureRoom.y1, '云剑在宝箱房内部');
+  assert(!W.circleHitsWall(W.item.x, W.item.y, 12), '云剑不在墙里');
+
+  assert(W.rooms.every(r => r === W.startRoom || doorsOf(r).length > 0), '每个房间至少有一扇门');
+  let doorPairOk = true;
+  for (const r of W.rooms) {
+    for (const d of W.DIRS) {
+      if (!r.doors[d.k]) continue;
+      const nb = W.grid[(r.gx + d.dx) + ',' + (r.gy + d.dy)];
+      if (!nb || !nb.doors[d.o]) doorPairOk = false;
+    }
+  }
+  assert(doorPairOk, '相邻房间之间的门成对出现');
+
+  const seen = new Set([W.startRoom]);
+  const q = [W.startRoom];
+  while (q.length) {
+    const r = q.pop();
+    for (const nb of r.links) if (!seen.has(nb)) { seen.add(nb); q.push(nb); }
+  }
+  assert(seen.size === W.rooms.length, '所有房间都走得到（' + seen.size + '/' + W.rooms.length + '）');
+
+  assert(!W.circleHitsWall(W.playerStart.x, W.playerStart.y, 19), '玩家出生点不在墙里');
+  assert(!W.bonfire, '出生点没有篝火');
+  assert(!W.circleHitsWall(W.bossSpawn.x, W.bossSpawn.y, 42), 'Boss 出生点不在墙里');
+  assert(W.spawns.length > 0, '房间里生成了敌人（' + W.spawns.length + '）');
+  assert(W.spawns.every(sp => !W.circleHitsWall(sp.x, sp.y, 24)), '所有敌人出生点不在墙里');
+
+  let doorOpen = true;
+  for (const r of W.rooms) {
+    for (const k of doorsOf(r)) {
+      const g = W.doorRect(r, k);
+      if (W.circleHitsWall(g.x + g.w / 2, g.y + g.h / 2, 30)) doorOpen = false;
+    }
+  }
+  assert(doorOpen, '每个门洞都能通行');
+
+  let sealed = true;
+  for (const r of W.rooms) {
+    const hw = W.WALL / 2;
+    const probes = [
+      { x: r.x0 - hw, y: r.cy }, { x: r.x1 + hw, y: r.cy },
+      { x: r.cx, y: r.y0 - hw }, { x: r.cx, y: r.y1 + hw }
+    ];
+    for (const pr of probes) {
+      if (!W.pointInWall(pr.x, pr.y, 0) && !r.doors[
+        pr.x < r.x0 ? 'w' : (pr.x > r.x1 ? 'e' : (pr.y < r.y0 ? 'n' : 's'))
+      ]) sealed = false;
+    }
+  }
+  assert(sealed, '房间四边都有墙（或门）封住');
+
+  S.Camera.snap(500, 500, { x0: 0, y0: 0, x1: 900, y1: 900 });
+  assert(Math.abs(S.Camera.x - (0 + 900 - S.W) / 2) < 0.01, '小地牢里摄像机横向居中');
+
+  console.log('【标题界面与出身选择】');
+  assert(game.state === 'title', '初始状态为 title');
+  frame(30);
+  S.Input.anyPressed = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'class_select', '按键后进入出身选择界面 class_select');
+  assert(game.classSelectT === 0, '进入 class_select 时重置防误触计时器');
+  S.Input.pressed['Enter'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'class_select', 'classSelectT <= 0.15 时按 Enter 不会误确认开局');
+  frame(12); // > 0.15s
+  S.Input.pressed['KeyD'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.selectedClassId === 'hero', '按 D 切换出身至勇者（hero）');
+  S.Input.pressed['Digit1'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.selectedClassId === 'vagabond', '按数字键 1 切回流浪骑士（vagabond）');
+  S.Input.pressed['Enter'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'play', '计时达标后按 Enter 进入 play');
+  assert(game.biomeId === 'lothric' && game.floor === 1, '新局从第 1 层洛斯里克高墙开始');
+  assert(game.player && game.player.classId === 'vagabond', '玩家应用所选出身（vagabond）');
+  assert(game.cloudSword === false, '出身无初始装备差异（cloudSword === false）');
+  assert(game.banner && game.banner.title === '洛斯里克高墙', '入场触发区域横幅');
+  assert(game.player && game.enemies.length === W.spawns.length, '玩家与 ' + W.spawns.length + ' 个敌人已生成');
+  assert(game.currentRoom === W.startRoom, '开局在起始房间');
+  assert(game.enemies.every(e => e.room), '敌人绑定了所属房间');
+
+  console.log('【近战循环】');
+  const target = game.enemies[0];
+  putPlayerIn(target.room, 60, 60);
+  const hp0 = target.hp;
+
+  frame(900, (i) => {
+    const p = game.player;
+    const e = game.enemies[0];
+    if (game.state === 'dead') {
+      if (game.deadT > 1.3) S.Input.anyPressed = true;
+      return;
+    }
+    p.invuln = 1;
+    if (!e.dead) aimAt(e.x, e.y);
+    else aimAt(p.x + Math.cos(p.face) * 100, p.y + Math.sin(p.face) * 100);
+
+    S.Input.keys['KeyW'] = e.dead ? true : (Math.floor(i / 60) % 2 === 0);
+    S.Input.keys['KeyD'] = false;
+    if (i % 12 === 0) S.Input.mouse.leftHit = true;
+    if (i % 55 === 0) S.Input.mouse.rightHit = true;
+    if (i % 110 === 0) S.Input.pressed['Space'] = true;
+    if (i % 160 === 0) S.Input.keys['ShiftLeft'] = true;
+    else if (i % 60 === 0) S.Input.keys['ShiftLeft'] = false;
+  });
+  assert(finite(game.player.x) && finite(game.player.y), '玩家坐标有效');
+  assert(game.enemies[0].dead || game.enemies[0].hp < hp0, '对敌人造成了伤害');
+  assert(game.kills >= 0 && game.souls >= 0, '击杀与魂计数正常');
+
+  game.player.invuln = 0;
+  game.player.hp = game.player.hpMax;
+  game.player.state = 'idle';
+  game.player.vx = 0;
+  game.player.vy = 0;
+  const hpBefore = game.player.hp;
+  game.player.takeDamage(15, game.player.x + 30, game.player.y, {});
+  assert(game.player.hp < hpBefore, '敌人攻击能对玩家造成伤害');
+  assert(game.player.vx < 0, '受击击退方向远离攻击者（vx=' + game.player.vx.toFixed(1) + '）');
+
+  console.log('【格挡方向与保持举盾】');
+  game.player.invuln = 0;
+  game.player.hp = game.player.hpMax;
+  game.player.st = game.player.stMax;
+  game.player.state = 'guard';
+  game.player.parryT = 0;
+  game.player.face = 0;
+  game.player.vx = 0;
+  game.player.vy = 0;
+  const hpBlockBefore = game.player.hp;
+  game.player.takeDamage(20, game.player.x + 30, game.player.y, {});
+  assert(game.player.hp < hpBlockBefore && game.player.hp > hpBlockBefore - 10, '成功格挡大幅减伤');
+  assert(game.player.state === 'guard', '成功格挡保持举盾状态不被打断');
+  assert(game.player.vx < 0, '格挡震退方向远离攻击者（vx=' + game.player.vx.toFixed(1) + '）');
+
+  console.log('【弹反 / 处决 / 顿帧输入保留】');
+  const e2 = game.enemies.find(e => e !== game.enemies[0]) || game.enemies[0];
+  e2.reset();
+  putPlayerIn(e2.room, 0, 0);
+  game.player.x = e2.x - 50;
+  game.player.y = e2.y;
+  game.player.face = 0;
+  game.player.state = 'guard';
+  game.player.parryT = 0.2;
+  game.player.takeDamage(20, e2.x, e2.y, { source: e2 });
+  assert(e2.state === 'stagger', '弹反使敌人硬直');
+  assert(game.player.hp === game.player.hpMax, '弹反完全免伤');
+  assert(game.hitstop > 0, '弹反触发顿帧');
+  clearKeys();
+  S.Input.pressed['KeyE'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  frame(10, () => { game.player.invuln = 1; });
+  assert(game.player.state === 'riposte', '顿帧期间按 E 且松开 Shift 后仍进入处决');
+  frame(80, () => { game.player.invuln = 1; });
+  assert(e2.dead || e2.hp < e2.hpMax, '处决造成伤害');
+
+  putPlayerIn(W.startRoom, 0, 0);
+  game.hitstop = 0.08;
+  clearKeys();
+  S.Input.pressed['Space'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  frame(8, () => { game.player.invuln = 1; });
+  assert(game.player.state === 'roll', '顿帧期间按空格在顿帧结束后触发翻滚');
+
+  putPlayerIn(W.startRoom, 0, 0);
+  game.hitstop = 0.08;
+  clearKeys();
+  S.Input.mouse.leftHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['Escape'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'paused', '顿帧期间按 Esc 正常暂停');
+  S.Input.pressed['Escape'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  game.hitstop = 0;
+  frame(2);
+  assert(game.player.state === 'idle', '暂停恢复后不会误触暂停前残留的顿帧输入');
+
+  console.log('【云剑：宝箱房道具】');
+  game.startRun();
+  clearKeys();
+  const tr = W.treasureRoom;
+  assert(W.item && !W.item.taken, '新一层宝箱房里有云剑');
+  putPlayerIn(tr, 0, 0);
+  game.player.x = W.item.x;
+  game.player.y = W.item.y;
+  game.player.invuln = 1;
+  frame(2, () => { game.player.invuln = 1; });
+  assert(game.cloudSword === true, '走过去自动拾取云剑');
+  assert(W.item.taken === true, '云剑已被拿走');
+  assert(game.player.hp === game.player.hpMax, '拾取道具不影响生命');
+
+  const foe2 = game.enemies[0];
+  foe2.reset();
+  const pp2 = game.player;
+  pp2.x = foe2.x - 60;
+  pp2.y = foe2.y;
+  pp2.face = 0;
+  pp2.state = 'attack';
+  pp2.t = 0.06;
+  pp2.attack = S.ATTACKS.light;
+  pp2.attackHits = [];
+  pp2.invuln = 0;
+  pp2.hp = pp2.hpMax;
+  const hpSword = pp2.hp;
+  pp2.takeDamage(20, foe2.x, foe2.y, { source: foe2 });
+  assert(pp2.hp === hpSword, '云剑格挡：免伤');
+  assert(foe2.knockT > 0, '云剑格挡：敌人被击退');
+  assert(Math.abs(foe2.vx) + Math.abs(foe2.vy) > 0, '云剑格挡：击退有速度方向');
+
+  const kx0 = foe2.x, ky0 = foe2.y;
+  frame(18, () => { game.player.invuln = 1; });
+  assert(S.dist(kx0, ky0, foe2.x, foe2.y) > 20, '被击退的敌人真的飞出去（' + S.dist(kx0, ky0, foe2.x, foe2.y).toFixed(0) + 'px）');
+
+  pp2.x = foe2.x - 60;
+  pp2.y = foe2.y;
+  pp2.state = 'attack';
+  pp2.face = Math.PI;
+  pp2.invuln = 0;
+  pp2.hp = hpSword;
+  pp2.takeDamage(20, foe2.x, foe2.y, { source: foe2 });
+  assert(pp2.hp < hpSword, '没面对敌人时挡不住');
+
+  game.cloudSword = false;
+  pp2.x = foe2.x - 60;
+  pp2.y = foe2.y;
+  pp2.state = 'attack';
+  pp2.face = 0;
+  pp2.invuln = 0;
+  pp2.hp = hpSword;
+  pp2.takeDamage(20, foe2.x, foe2.y, { source: foe2 });
+  assert(pp2.hp < hpSword, '没有云剑时挡不住');
+
+  console.log('【破防与体力回复】');
+  game.player.state = 'guard';
+  game.player.face = 0;
+  game.player.invuln = 0;
+  game.player.hp = game.player.hpMax;
+  game.player.st = 5;
+  game.player.vx = 0;
+  game.player.vy = 0;
+  game.player.takeDamage(30, game.player.x + 30, game.player.y, {});
+  assert(game.player.st === 0, '体力耗尽');
+  assert(game.player.hurtDur > 0.5, '破防产生长硬直');
+  assert(game.player.vx < 0, '破防击退方向远离攻击者（vx=' + game.player.vx.toFixed(1) + '）');
+
+  game.player.st = 46;
+  game.player.stDelay = 0;
+  frame(180, () => { game.player.invuln = 1; });
+  assert(game.player.st > 90, '体力会自然回复（' + game.player.st.toFixed(1) + '）');
+
+  console.log('【清空房间才能离开】');
+  game.startRun();
+  clearKeys();
+  const lockRoom = game.enemies[0].room;
+  putPlayerIn(lockRoom, 0, 0);
+  frame(20, () => { game.player.invuln = 1; });
+  assert(game.roomHasEnemies(lockRoom), '测试房间里有敌人');
+  assert(W.gates.length > 0, '房间未清空时雾门锁闭（' + W.gates.length + ' 道）');
+  assert(game.sealedRoom === lockRoom, '锁的是当前房间');
+
+  const lockDoor = W.DIRS.find(d => lockRoom.doors[d.k]);
+  const lockGate = W.doorRect(lockRoom, lockDoor.k);
+  const lockNbr = W.grid[(lockRoom.gx + lockDoor.dx) + ',' + (lockRoom.gy + lockDoor.dy)];
+  const lx = lockGate.x + lockGate.w / 2;
+  const ly = lockGate.y + lockGate.h / 2;
+  frame(80, () => {
+    game.player.invuln = 1;
+    steer(game.player, lx, ly);
+  });
+  assert(game.sealedRoom === lockRoom && W.gates.length > 0, '贴着雾门也不会解锁');
+  assert(lockNbr && S.dist(game.player.x, game.player.y, lockNbr.cx, lockNbr.cy) > 200, '清空之前过不去');
+
+  killRoom(lockRoom);
+  frame(10, () => { game.player.invuln = 1; });
+  assert(!game.roomHasEnemies(lockRoom) && W.gates.length === 0, '清空房间后雾门解除');
+
+  frame(120, () => {
+    game.player.invuln = 1;
+    steer(game.player, lockNbr.cx, lockNbr.cy);
+  });
+  assert(S.World.roomAt(game.player.x, game.player.y) === lockNbr || game.currentRoom === lockNbr,
+    '清空后可以进入下一个房间');
+
+  console.log('【敌人 AI / 弹道 / 陷阱】');
+  game.startRun();
+  clearKeys();
+  const pp = game.player;
+  putPlayerIn(W.startRoom, 0, 0);
+  pp.invuln = 0;
+  pp.hp = pp.hpMax;
+  pp.state = 'idle';
+  const hpA = pp.hp;
+  frame(90, (i) => {
+    if (i === 0) game.spawnProjectile(pp.x + 120, pp.y, Math.PI, 320, 12, { r: 9, kind: 'arrow' });
+  });
+  assert(pp.hp < hpA, '弹道能命中玩家');
+
+  pp.state = 'idle';
+  pp.hp = pp.hpMax;
+  pp.invuln = 0;
+  const hpB = pp.hp;
+  frame(80, (i) => {
+    if (i === 0) game.spawnHazard(pp.x, pp.y, 52, 0.5, 20);
+  });
+  assert(pp.hp < hpB, '地面陷阱能造成伤害');
+
+  game.startRun();
+  clearKeys();
+  const p4 = game.player;
+  const foe = game.enemies[0];
+  putPlayerIn(foe.room, 0, 0);
+  p4.x = foe.x + 40;
+  p4.y = foe.y;
+  p4.invuln = 0;
+  p4.hp = p4.hpMax;
+  const hpC = p4.hp;
+  frame(240, () => {
+    if (game.state === 'play') {
+      p4.x = foe.x + 40;
+      p4.y = foe.y;
+      p4.invuln = 0;
+    }
+  });
+  assert(p4.hp < hpC, '敌人 AI 会攻击并造成伤害');
+
+  console.log('【Boss 战与二阶段技能】');
+  game.startRun();
+  clearKeys();
+  const bossRoom = W.bossRoom;
+  const entry = W.DIRS.find(d => bossRoom.doors[d.k]);
+  const entryGate = entry && W.doorRect(bossRoom, entry.k);
+  const entryNbr = entry && W.grid[(bossRoom.gx + entry.dx) + ',' + (bossRoom.gy + entry.dy)];
+  assert(entryGate && entryNbr, 'Boss 房有一扇能走进去的门');
+  putPlayerIn(entryNbr, 0, 0);
+  killRoom(entryNbr);
+  const ep = game.player;
+  ep.x = entryGate.x + entryGate.w / 2 + entry.dx * 150;
+  ep.y = entryGate.y + entryGate.h / 2 + entry.dy * 150;
+  ep.invuln = 1;
+  S.Camera.snap(ep.x, ep.y, game.bounds());
+
+  for (var ei = 0; ei < 400 && !game.bossActive; ei++) {
+    ep.invuln = 1;
+    steer(ep, bossRoom.cx, bossRoom.cy);
+    game.update(1 / 60);
+    game.draw();
+    S.Input.endFrame();
+  }
+  clearKeys();
+  assert(game.bossActive === true, '从门口走进王座厅触发 Boss');
+  assert(!W.circleHitsWall(ep.x, ep.y, ep.r), 'Boss 战开始时玩家没有卡在雾门里');
+  assert(W.gates.length > 0, '雾门关闭（' + W.gates.length + ' 道）');
+
+  const px0 = ep.x, py0 = ep.y;
+  frame(24, () => { ep.invuln = 1; steer(ep, bossRoom.cx, bossRoom.cy); });
+  assert(S.dist(px0, py0, ep.x, ep.y) > 40, 'Boss 战开始后玩家还能自由移动');
+
+  game.boss.hp = 300;
+  frame(200, () => { game.player.invuln = 1; });
+  assert(game.boss.phase === 2, 'Boss 进入二阶段');
+  game.boss.act = null;
+  game.boss.state = 'chase';
+  game.boss.startAct('nova', game);
+  frame(70, () => { game.player.invuln = 1; });
+  assert(game.projectiles.length > 0, 'Nova 生成弹道');
+  game.boss.act = null;
+  game.boss.startAct('rain', game);
+  frame(70, () => { game.player.invuln = 1; });
+  assert(game.hazards.length > 0, '天火生成陷阱');
+
+  console.log('【全流程分支传送门 / 双秘境 / 初始火炉双结局】');
+  /* 路线 A：洛斯里克高墙 -> 希芙拉河 -> 冷冽谷的伊鲁席尔 -> 亚诺尔隆德 -> 灰烬湖（秘境） -> 初始火炉 -> 传火结局 */
+  game.startRun();
+  clearKeys();
+  const soulsStart = game.souls;
+  killCurrentBoss();
+  assert(game.boss.dead && game.state === 'play' && W.gates.length === 0, '第 1 层 Boss 击杀后解除雾门');
+  assert(game.portals.length === 2, '第 1 层开启 2 座分支传送门（病村 / 希芙拉河）');
+  assert(game.portals.map(p => p.biomeId).join(',') === 'blighttown,siofra', '第 1 层传送门目的地正确');
+
+  const hpKeep = 64;
+  const soulsAfterF1 = game.souls;
+  game.player.hp = hpKeep;
+  const siofraPortal = game.portals.find(p => p.biomeId === 'siofra');
+  game.player.x = siofraPortal.x;
+  game.player.y = siofraPortal.y;
+  game.player.state = 'idle';
+  game.player.invuln = 1;
+  S.Input.pressed['KeyE'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.floor === 2 && game.biomeId === 'siofra', '选择右侧门进入第 2 层：希芙拉河');
+  assert(game.player.hp === hpKeep && game.souls >= soulsAfterF1 && game.souls > soulsStart,
+    '跨层保留余魂且不回血');
+  const r2 = W.roomRange(2);
+  assert(W.rooms.length >= r2.min + 3 && W.rooms.length <= r2.max + 3, '第 2 层房间数符合层数约束');
+
+  killCurrentBoss();
+  assert(game.portals.length === 2 && game.portals.map(p => p.biomeId).join(',') === 'irithyll,iron_keep',
+    '第 2 层开启冷冽谷的伊鲁席尔 / 熔铁城两道分支门');
+  const irithyllPortal = game.portals.find(p => p.biomeId === 'irithyll');
+  game.player.x = irithyllPortal.x;
+  game.player.y = irithyllPortal.y;
+  game.player.state = 'idle';
+  S.Input.pressed['KeyE'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.floor === 3 && game.biomeId === 'irithyll', '进入第 3 层：冷冽谷的伊鲁席尔');
+
+  killCurrentBoss();
+  assert(game.portals.length === 1 && game.portals[0].biomeId === 'anor_londo', '第 3 层 Boss 后开启亚诺尔隆德汇合门');
+  game.descend(game.portals[0]);
+  assert(game.floor === 4 && game.biomeId === 'anor_londo', '进入第 4 层汇合：亚诺尔隆德');
+
+  killCurrentBoss();
+  assert(game.portals.length === 3 && game.portals.map(p => p.biomeId).join(',') === 'ash_lake,kiln,untended_graves',
+    '第 4 层亚诺尔隆德同时开启三门（灰烬湖 / 初始火炉 / 无主墓地）');
+
+  /* 进入秘境 1：灰烬湖 -> 直通初始火炉 */
+  const ashPortal = game.portals.find(p => p.biomeId === 'ash_lake');
+  game.player.x = ashPortal.x;
+  game.player.y = ashPortal.y;
+  game.player.state = 'idle';
+  S.Input.pressed['KeyE'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.biomeId === 'ash_lake' && game.isSecret === true, '成功踏入可选秘境：灰烬湖');
+  killCurrentBoss();
+  assert(game.portals.length === 1 && game.portals[0].biomeId === 'kiln', '击败灰烬湖 Boss 后开启直通初始火炉的门');
+
+  /* 进入第 5 层终焉：初始火炉 -> 传火结局 */
+  game.descend(game.portals[0]);
+  assert(game.floor === 5 && game.biomeId === 'kiln' && !game.isSecret, '进入第 5 层终焉：初始火炉');
+  killCurrentBoss();
+  assert(game.portals.length === 0 && !!game.endingAltar, '初始火炉 Boss 陨落后燃起「初始之火」祭坛');
+  game.player.x = game.endingAltar.x;
+  game.player.y = game.endingAltar.y;
+  game.player.state = 'idle';
+  S.Input.pressed['KeyE'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'ending_choice', '靠近初始之火按 E 进入传火/灭火抉择界面');
+  frame(10);
+  S.Input.pressed['Digit1'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'victory' && game.ending === 'link', '选择 [1] 进入「传火」通关结算');
+  assert(game.route.join('>') === 'lothric>siofra>irithyll>anor_londo>ash_lake>kiln',
+    '完整巡礼路线记录准确（' + game.route.join(' -> ') + '）');
+  frame(85);
+  S.Input.anyPressed = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'play' && game.floor === 1 && game.biomeId === 'lothric', '通关结算后按任意键开启新周目');
+
+  /* 路线 B：覆盖另一分支 病村 -> 熔铁城 -> 亚诺尔隆德 -> 无主墓地 -> 初始火炉 -> 灭火结局 */
+  game.startRun('blighttown');
+  killCurrentBoss();
+  assert(game.portals.map(p => p.biomeId).join(',') === 'irithyll,iron_keep', '病村分支同样通往伊鲁席尔 / 熔铁城');
+  game.descend('iron_keep');
+  assert(game.biomeId === 'iron_keep' && game.floor === 3, '进入第 3 层：熔铁城');
+  killCurrentBoss();
+  game.descend('anor_londo');
+  killCurrentBoss();
+  game.descend('untended_graves');
+  assert(game.biomeId === 'untended_graves' && game.isSecret === true, '成功踏入可选秘境：无主墓地');
+  killCurrentBoss();
+  assert(game.portals.length === 1 && game.portals[0].biomeId === 'kiln', '击败无主墓地 Boss 后直通初始火炉');
+  game.descend('kiln');
+  killCurrentBoss();
+  game.openEndingChoice();
+  S.Input.mouse.x = 300;
+  S.Input.mouse.y = 350;
+  frame(2);
+  S.Input.pressed['KeyD'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  frame(4);
+  assert(game.endingChoiceIndex === 1, '结局界面鼠标静止悬停左卡时，键盘向右切换不被鼠标覆盖');
+  S.Input.pressed['Escape'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'play', '结局界面按 Esc 可返回初始火炉');
+  game.openEndingChoice();
+  frame(12);
+  S.Input.mouse.x = S.HUD.ENDING_CARDS[1].x + 100;
+  S.Input.mouse.y = S.HUD.ENDING_CARDS[1].y + 100;
+  S.Input.mouse.leftHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'victory' && game.ending === 'extinguish', '鼠标点击右侧「灭火」卡片进入灭火通关结算');
+  frame(90);
+  S.Input.pressed['KeyM'] = true;
+  S.Input.anyPressed = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'victory', '通关结算界面按 M 静音不会误触开启新周目');
+  S.Audio.setMuted(false);
+  frame(5);
+
+  /* 标题界面按 M 静音不误触开局 */
+  game.toTitle();
+  S.Input.pressed['KeyM'] = true;
+  S.Input.anyPressed = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'title', '标题界面按 M 静音不会误触开局');
+  S.Audio.setMuted(false);
+
+  console.log('【全部 9 大地图渲染无异常】');
+  let renderAllOk = true;
+  for (const id of B.ids()) {
+    game.startRun(id);
+    frame(4, () => { game.player.invuln = 1; });
+    if (game.biomeId !== id) renderAllOk = false;
+  }
+  assert(renderAllOk, '全部 9 大地图初始化、更新与渲染无任何异常');
+
+  console.log('【按层数约束房间数量】');
+  let monoOk = true;
+  let prevMin = 0, prevMax = 0;
+  for (let fl = 1; fl <= 8; fl++) {
+    const rg = W.roomRange(fl);
+    if (rg.min < prevMin || rg.max < prevMax || rg.min > rg.max) monoOk = false;
+    prevMin = rg.min; prevMax = rg.max;
+  }
+  assert(monoOk, '各层房间数量区间随层数单调不减且合法');
+
+  let floorRangeOk = true;
+  let floorSpecialOk = true;
+  let floorReachOk = true;
+  const avgByFloor = {};
+  for (const fl of [1, 2, 3, 5, 8]) {
+    const rg = W.roomRange(fl);
+    let totalRooms = 0;
+    const samples = 25;
+    for (let s = 0; s < samples; s++) {
+      W.generate(fl, B.ids()[s % 9]);
+      const cnt = W.rooms.length;
+      totalRooms += cnt;
+      if (cnt < rg.min + 3 || cnt > rg.max + 3) floorRangeOk = false;
+      const sp = [W.bossRoom, W.treasureRoom, W.shopRoom];
+      if (!sp.every(Boolean)) { floorSpecialOk = false; continue; }
+      if (!sp.every(r => doorsOf(r).length === 1 && r.links.length === 1 && sp.indexOf(r.links[0]) < 0)) {
+        floorSpecialOk = false;
+      }
+      const vis = new Set([W.startRoom]);
+      const bfs = [W.startRoom];
+      while (bfs.length) {
+        const cur = bfs.pop();
+        for (const nb of cur.links) if (!vis.has(nb)) { vis.add(nb); bfs.push(nb); }
+      }
+      if (vis.size !== W.rooms.length) floorReachOk = false;
+    }
+    avgByFloor[fl] = totalRooms / samples;
+  }
+  assert(floorRangeOk, '1/2/3/5/8 层采样地图房间总数全部严格落在各层区间内');
+  assert(floorSpecialOk, '各层特殊房间仍保持单门死胡同且互不相连');
+  assert(floorReachOk, '各层地图全部房间连通可达');
+  assert(avgByFloor[1] < avgByFloor[3] && avgByFloor[3] < avgByFloor[5],
+    '房间平均数量随层数递增（F1=' + avgByFloor[1].toFixed(1) + ', F3=' + avgByFloor[3].toFixed(1) + ', F5=' + avgByFloor[5].toFixed(1) + '）');
+
+  console.log('【死亡直接结束本局】');
+  game.startRun();
+  const p3 = game.player;
+  putPlayerIn(W.startRoom, 0, 0);
+  game.souls = 123;
+  game.kills = 5;
+  const oldStartRoom = W.startRoom;
+  p3.invuln = 0;
+  p3.hp = 5;
+  p3.takeDamage(50, p3.x + 20, p3.y, {});
+  game.hurtFlash = p3.hurtFlash;
+  assert(game.state === 'dead', '生命归零后进入死亡状态');
+  frame(80);
+  assert(game.hurtFlash < 0.05 && game.hpGhost < 1, '死亡结算期间受击红闪与残影血条自然衰减');
+  S.Input.anyPressed = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'play' && game.floor === 1 && game.biomeId === 'lothric', '按键后直接从第 1 层洛斯里克高墙开始下一把');
+  assert(game.souls === 0 && game.kills === 0, '魂和击杀清零');
+  assert(W.startRoom !== oldStartRoom, '下一把重新生成了地图');
+  assert(game.player.hp === game.player.hpMax && game.player.st === game.player.stMax, '新一局满血满体力');
+
+  console.log('【五维属性与多维派生】');
+  assert(Array.isArray(S.ATTRIBUTES.ORDER) && S.ATTRIBUTES.ORDER.length === 5,
+    '核心属性数量为 5（' + S.ATTRIBUTES.ORDER.join(',') + '）');
+  assert(S.ATTRIBUTES.all().every(a => Array.isArray(a.scales) && a.scales.length >= 3),
+    '每项核心属性均至少影响 3 项派生数值');
+  const baseStats = S.Stats.computePlayerStats({ vigor: 10, endurance: 10, strength: 10, dexterity: 10, arcane: 10 });
+  assert(baseStats.maxHp === 110 && baseStats.maxStamina === 100 && baseStats.damageReduction === 0.07 &&
+    baseStats.attackSpeed === 1 && baseStats.attackPower === 1 && baseStats.statusHookActive === false,
+    '全 10 点数精确还原基准数值并保持状态钩子未激活');
+  const hiEndStats = S.Stats.computePlayerStats({ vigor: 10, endurance: 18, strength: 10, dexterity: 10, arcane: 10 });
+  assert(hiEndStats.damageReduction > baseStats.damageReduction && hiEndStats.maxHp > baseStats.maxHp &&
+    hiEndStats.maxStamina > baseStats.maxStamina && hiEndStats.staminaRegen > baseStats.staminaRegen &&
+    hiEndStats.moveSpeed > baseStats.moveSpeed && hiEndStats.poise > baseStats.poise,
+    '耐力提升同步提高减伤、生命、精力、回复、移速与强韧');
+  const sanitized = S.Stats.computePlayerStats({ vigor: NaN, endurance: -4, strength: 'bad' });
+  assert(sanitized.attrs.vigor === 10 && sanitized.attrs.endurance === 1 && sanitized.attrs.strength === 10 &&
+    sanitized.attrs.dexterity === 10 && sanitized.attrs.arcane === 10,
+    '属性清洗对缺失、NaN 与非正值提供安全兜底');
+
+  console.log('【出身职业与立绘】');
+  assert(S.CLASSES.ORDER.length === 4 && S.CLASSES.ORDER.join(',') === 'vagabond,hero,warrior,bandit',
+    '注册 4 个 Elden Ring 风格出身职业（vagabond,hero,warrior,bandit）');
+  assert(S.CLASSES.get('unknown_id').id === 'vagabond', '未知出身回退至默认流浪骑士（vagabond）');
+  const classSigSet = new Set();
+  let classPortraitOk = true;
+  let classLoadOk = true;
+  for (const cid of S.CLASSES.ORDER) {
+    const cls = S.CLASSES.get(cid);
+    classSigSet.add(S.ATTRIBUTES.ORDER.map(k => cls.attrs[k]).join('/'));
+    try {
+      S.Renderer.drawClassPortrait(game.ctx, cid, 0, 0, 120, 120, cid === 'hero', 0.5);
+    } catch (e) {
+      classPortraitOk = false;
+    }
+    game.startRun(null, cid);
+    if (!game.player || game.player.classId !== cid || game.cloudSword !== false) classLoadOk = false;
+    const expectedSt = S.Stats.computePlayerStats(cls.attrs);
+    if (game.player.hpMax !== expectedSt.maxHp || game.player.stMax !== expectedSt.maxStamina ||
+        game.player.speed !== expectedSt.moveSpeed) {
+      classLoadOk = false;
+    }
+  }
+  assert(classSigSet.size === 4, '4 个出身初始五维加点各不相同');
+  assert(classPortraitOk, '全部 4 个出身 Canvas 立绘渲染无异常');
+  assert(classLoadOk, '全部 4 个出身进入地牢后精确应用初始属性且无初始装备差异');
+
+  console.log('【玩家与敌人统一属性面板及感应钩子】');
+  const statFields = ['maxHp', 'maxStamina', 'staminaRegen', 'moveSpeed', 'attackSpeed',
+    'attackDistance', 'attackRange', 'sectorArea', 'damageReduction', 'poise', 'statusHookActive'];
+  const enemyTypes = ['hollow', 'archer', 'elite', 'boss'];
+  assert(statFields.every(f => f in game.player.stats), '玩家 stats 暴露全部统一属性字段');
+  assert(enemyTypes.every(t => S.ENEMY_STATS[t] && statFields.every(f => f in S.ENEMY_STATS[t])),
+    'hollow / archer / elite / boss 均具备统一属性配置');
+  assert(S.ENEMY_STATS.archer.attackDistance === 430, '骨弓手射程配置为 430');
+
+  game.startRun(null, 'bandit');
+  const banditHook = game.player.getStatusProcHook(1);
+  game.startRun(null, 'vagabond');
+  const vagabondHook = game.player.getStatusProcHook(1);
+  assert(banditHook.buildup > vagabondHook.buildup && banditHook.procChance > vagabondHook.procChance &&
+    banditHook.active === false && vagabondHook.active === false,
+    '感应属性提高状态积蓄与触发率钩子且保持 active === false');
+
+  const hookDummy = new S.Enemy({ type: 'elite', x: W.startRoom.cx, y: W.startRoom.cy, room: W.startRoom });
+  const hpEliteBefore = hookDummy.hp;
+  hookDummy.takeDamage(100, 10, game.player.x, game.player.y, { statusHook: banditHook });
+  assert(hpEliteBefore - hookDummy.hp === 88, '重甲亡者伤害减免（12%）生效（100 -> 88）');
+  assert(hookDummy.lastStatusHook && hookDummy.lastStatusHook.active === false &&
+    hookDummy.lastStatusHook.buildup > 0 && hookDummy.lastStatusHook.resistance === S.ENEMY_STATS.elite.statusResistance,
+    '命中敌人记录感应状态积蓄遥测且不触发实际异常状态');
+
+  console.log('【属性面板开关与无商店洗点】');
+  game.startRun(null, 'warrior');
+  frame(4);
+  const timeBeforePanel = game.time;
+  const pxBeforePanel = game.player.x;
+  S.Input.pressed['KeyC'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.statusOpen === true, '按 KeyC 打开局内属性面板');
+  S.Input.keys['KeyD'] = true;
+  frame(10);
+  clearKeys();
+  assert(game.time === timeBeforePanel && game.player.x === pxBeforePanel, '属性面板开启期间冻结计时与角色行动');
+  S.Input.pressed['Tab'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.statusOpen === false, '按 Tab 关闭属性面板');
+  S.Input.pressed['KeyC'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['Escape'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.statusOpen === false && game.state === 'play', '属性面板开启时按 Esc 仅关闭面板不误切暂停');
+  assert(!S.Shop && !game.openShop && !W.shopMachine, '未实现商店属性购买/洗点机制');
+
+  console.log('【稳定性检查】');
+  frame(600, () => {
+    const p = game.player;
+    if (game.state === 'dead') return;
+    p.invuln = 1;
+    S.Input.keys['KeyW'] = true;
+    if (Math.floor(game.time * 60) % 20 === 0) S.Input.mouse.leftHit = true;
+  });
+  assert(finite(game.player.x) && finite(game.player.y), '长时间运行坐标有效');
+  assert(game.enemies.every(e => finite(e.x) && finite(e.y)), '所有敌人坐标有效');
+  assert(game.projectiles.every(pr => finite(pr.x) && finite(pr.y)), '弹道坐标有效');
+  assert(game.hazards.every(h => finite(h.x) && finite(h.y)), '陷阱坐标有效');
+  assert(S.fx.list.length < 1200, '粒子数量受控（' + S.fx.list.length + '）');
+
+  console.log('\n结果：' + (failures === 0 ? '全部通过' : failures + ' 项失败'));
+  process.exit(failures === 0 ? 0 : 1);
+} catch (err) {
+  console.error('\n运行时异常：');
+  console.error(err && err.stack ? err.stack : err);
+  process.exit(1);
+}

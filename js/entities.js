@@ -1,0 +1,1364 @@
+/* =====================================================================
+ *  灰烬余火 · ASHES REMAIN
+ *  entities.js —— 玩家 / 敌人 / 灰烬之王 / 弹道 / 地面陷阱（逻辑与战斗状态机）
+ *
+ *  说明：本模块保留 v0.1.4 全部战斗参数与手感；所有角色/特效绘制委托给 S.Renderer。
+ * ===================================================================== */
+var S = (window.S = window.S || {});
+
+S.shadow = function (ctx, x, y, r) {
+  if (S.Renderer) S.Renderer.drawShadow(ctx, x, y, r);
+};
+
+S.hpBar = function (ctx, x, y, w, h, ratio, color) {
+  if (S.Renderer) S.Renderer.drawHpBar(ctx, x, y, w, h, ratio, color);
+};
+
+/* =====================================================================
+ *  玩家
+ * ===================================================================== */
+S.ATTACKS = {
+  light: { windup: 0.10, active: 0.10, recover: 0.16, range: 100, arc: 2.0, dmg: 24, poise: 20, stam: 14, step: 2.0 },
+  heavy: { windup: 0.34, active: 0.13, recover: 0.40, range: 126, arc: 1.55, dmg: 50, poise: 50, stam: 30, step: 3.0 }
+};
+
+S.Player = class Player {
+  constructor(x, y, classId) {
+    var cls = (S.CLASSES && S.CLASSES.get) ? S.CLASSES.get(classId) : null;
+    var rawAttrs = cls ? cls.attrs : { vigor: 10, endurance: 10, strength: 10, dexterity: 10, arcane: 10 };
+    var stats = S.Stats.computePlayerStats(rawAttrs);
+
+    this.x = x; this.y = y;
+    this.r = 19;
+    this.vx = 0; this.vy = 0;
+    this.classId = cls ? cls.id : 'vagabond';
+    this.classInfo = cls;
+    this.attrs = S.Stats.sanitizeAttrs(rawAttrs);
+    this.stats = stats;
+
+    this.hpMax = stats.maxHp;
+    this.hp = this.hpMax;
+    this.stMax = stats.maxStamina;
+    this.st = this.stMax;
+    this.stRegen = stats.staminaRegen;
+    this.speed = stats.moveSpeed;
+    this.guardSpeed = stats.guardSpeed;
+    this.baseRange = stats.attackDistance;
+    this.baseArc = stats.attackRange;
+    this.poiseMax = stats.poise;
+    this.damageReduction = stats.damageReduction;
+
+    this.face = -Math.PI / 2;
+    this.aim = this.face;
+    this.state = 'idle';
+    this.t = 0;
+    this.dead = false;
+    this.deathT = 0;
+    this.invuln = 0;
+    this.parryT = 0;
+    this.stDelay = 0;
+    this.attack = null;
+    this.attackType = null;
+    this.attackHits = null;
+    this.didSwing = false;
+    this.didRiposte = false;
+    this.rollDir = 0;
+    this.hurtDur = +Math.max(0.16, 0.36 - (stats.poise - 40) * 0.004).toFixed(3);
+    this.flash = 0;
+    this.hurtFlash = 0;
+    this.riposteTarget = null;
+    this.blocking = false;
+    this.walkT = Math.random() * 10;
+    this.footT = 0;
+  }
+
+  get alive() { return !this.dead; }
+
+  getStatusProcHook(baseBuildup) {
+    var mul = (baseBuildup === undefined || baseBuildup === null) ? 1 : Number(baseBuildup);
+    if (!isFinite(mul)) mul = 1;
+    return {
+      buildup: +(this.stats.statusBuildup * mul).toFixed(1),
+      procChance: this.stats.statusProcChance,
+      active: false
+    };
+  }
+
+  canAct() {
+    return this.state === 'idle' || this.state === 'guard';
+  }
+
+  update(dt) {
+    if (this.dead) { this.deathT += dt; return; }
+
+    this.t += dt;
+    this.walkT += dt;
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.parryT = Math.max(0, this.parryT - dt);
+    this.stDelay = Math.max(0, this.stDelay - dt);
+    this.flash = Math.max(0, this.flash - dt * 4);
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.6);
+
+    var inp = S.Input;
+    var aim = inp.aimAngle(this.x, this.y);
+    this.aim = aim;
+
+    /* 体力自动回复：出手 / 翻滚后稍作停顿即开始恢复 */
+    if (this.stDelay <= 0 && this.state !== 'roll' && this.state !== 'attack' && this.state !== 'riposte') {
+      this.st = Math.min(this.stMax, this.st + this.stRegen * dt);
+    }
+
+    switch (this.state) {
+      case 'idle': this.updateIdle(dt, aim); break;
+      case 'guard': this.updateGuard(dt, aim); break;
+      case 'roll': this.updateRoll(dt); break;
+      case 'attack': this.updateAttack(dt); break;
+      case 'riposte': this.updateRiposte(dt); break;
+      case 'hurt': this.updateHurt(dt); break;
+    }
+
+    S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+    S.World.eject(this);
+  }
+
+  walk(dt, speed) {
+    var inp = S.Input;
+    var ix = inp.moveX(), iy = inp.moveY();
+    var len = Math.sqrt(ix * ix + iy * iy);
+    var tx = 0, ty = 0;
+    if (len > 0) { tx = ix / len * speed; ty = iy / len * speed; }
+    this.vx = S.approach(this.vx, tx, 2800 * dt);
+    this.vy = S.approach(this.vy, ty, 2800 * dt);
+
+    if (len > 0 && speed > 150) {
+      this.footT -= dt;
+      if (this.footT <= 0) {
+        this.footT = 0.16;
+        S.fx.dot(
+          this.x + S.rand(-7, 7), this.y + 11,
+          S.rand(-10, 10), S.rand(-18, -4),
+          0.45, S.rand(0.8, 2), 'rgba(155,152,158,0.24)', { drag: 1 }
+        );
+      }
+    }
+  }
+
+  updateIdle(dt, aim) {
+    var inp = S.Input;
+    this.face = aim;
+    this.blocking = false;
+
+    if ((inp.justPressed('ShiftLeft') || inp.justPressed('ShiftRight')) && this.st > 0) {
+      this.parryT = 0.17;
+      S.fx.ring(this.x, this.y, 24, 70, 0.22, 'rgba(190,215,255,0.45)', 2);
+    }
+    if (inp.shift() && this.st > 0) { this.state = 'guard'; this.t = 0; return; }
+
+    if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
+    if (inp.mouse.leftHit && this.st >= S.ATTACKS.light.stam * 0.6) { this.startAttack('light', aim); return; }
+    if (inp.mouse.rightHit && this.st >= S.ATTACKS.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
+    if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
+
+    this.walk(dt, this.speed);
+  }
+
+  updateGuard(dt, aim) {
+    var inp = S.Input;
+    this.face = aim;
+    this.blocking = true;
+
+    if (!inp.shift()) {
+      this.state = 'idle';
+      this.t = 0;
+      this.blocking = false;
+      this.updateIdle(dt, aim);
+      return;
+    }
+    if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
+    if (inp.mouse.leftHit && this.st >= S.ATTACKS.light.stam * 0.6) { this.startAttack('light', aim); return; }
+    if (inp.mouse.rightHit && this.st >= S.ATTACKS.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
+    if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
+
+    this.walk(dt, this.guardSpeed);
+  }
+
+  startRoll() {
+    var inp = S.Input;
+    var ix = inp.moveX(), iy = inp.moveY();
+    this.rollDir = (ix || iy) ? Math.atan2(iy, ix) : this.face + Math.PI;
+    this.state = 'roll';
+    this.t = 0;
+    this.face = this.rollDir;
+    this.invuln = 0.30;
+    this.st -= 20;
+    if (this.st < 0) this.st = 0;
+    this.stDelay = 0.55;
+    this.blocking = false;
+    this.vx = Math.cos(this.rollDir) * 660;
+    this.vy = Math.sin(this.rollDir) * 660;
+    S.Audio.roll();
+    for (var i = 0; i < 9; i++) {
+      var a = this.rollDir + Math.PI + S.rand(-0.7, 0.7);
+      S.fx.dot(
+        this.x, this.y + 8,
+        Math.cos(a) * S.rand(20, 90), Math.sin(a) * S.rand(20, 90) - 20,
+        S.rand(0.3, 0.6), S.rand(1.5, 3.5), 'rgba(155,155,165,0.24)', { drag: 2 }
+      );
+    }
+  }
+
+  updateRoll(dt) {
+    this.vx *= Math.pow(0.012, dt);
+    this.vy *= Math.pow(0.012, dt);
+    this.face = this.rollDir;
+    if (this.t < 0.24 && Math.random() < 0.6) {
+      S.fx.dot(this.x + S.rand(-8, 8), this.y + 9, S.rand(-16, 16), S.rand(-20, 0), 0.4, S.rand(1, 2.6), 'rgba(160,160,170,0.22)', { drag: 2 });
+    }
+    if (this.t >= 0.34) {
+      this.state = 'idle';
+      this.t = 0;
+      this.vx *= 0.35;
+      this.vy *= 0.35;
+    }
+  }
+
+  startAttack(type, aim) {
+    var base = S.ATTACKS[type];
+    var st = this.stats;
+    var atkSpd = Math.max(0.4, st.attackSpeed || 1);
+    var isHeavy = type === 'heavy';
+    var a = {
+      windup: +Math.max(0.05, base.windup / atkSpd).toFixed(4),
+      active: +Math.max(0.06, base.active / atkSpd).toFixed(4),
+      recover: +Math.max(0.06, base.recover / atkSpd).toFixed(4),
+      dur: +Math.max(0.06, 0.16 / atkSpd).toFixed(4),
+      range: isHeavy ? st.heavyAttackDistance : st.attackDistance,
+      arc: isHeavy ? st.heavyAttackRange : st.attackRange,
+      dmg: Math.round(base.dmg * st.attackPower),
+      poise: base.poise,
+      stam: base.stam,
+      step: base.step
+    };
+    this.state = 'attack';
+    this.t = 0;
+    this.attack = a;
+    this.attackType = type;
+    this.attackHits = [];
+    this.didSwing = false;
+    this.st -= a.stam;
+    if (this.st < 0) this.st = 0;
+    this.stDelay = 0.5;
+    this.blocking = false;
+    this.face = aim;
+    this.vx *= 0.15;
+    this.vy *= 0.15;
+    S.Audio.slash(isHeavy);
+  }
+
+  updateAttack(dt) {
+    var a = this.attack;
+    if (!a) { this.state = 'idle'; return; }
+
+    var lunge = 0;
+    if (this.t < a.windup + a.active) lunge = a.step * 60;
+    this.vx = Math.cos(this.face) * lunge;
+    this.vy = Math.sin(this.face) * lunge;
+
+    if (!this.didSwing && this.t >= a.windup) {
+      this.didSwing = true;
+      var hasCloud = !!(S.Game && S.Game.cloudSword);
+      var col = this.attackType === 'heavy'
+        ? (hasCloud ? 'rgba(182,236,255,0.96)' : 'rgba(255,214,160,0.95)')
+        : (hasCloud ? 'rgba(168,228,255,0.95)' : 'rgba(232,240,255,0.95)');
+      S.fx.swing(
+        this.x + Math.cos(this.face) * 16,
+        this.y + Math.sin(this.face) * 16,
+        this.face, a.arc, a.range * 0.95, a.dur || 0.16, col
+      );
+      S.Camera.shake(this.attackType === 'heavy' ? 3.5 : 1.6, 0.12);
+      for (var i = 0; i < 5; i++) {
+        var ang = this.face + S.rand(-a.arc / 2, a.arc / 2);
+        S.fx.spark(
+          this.x + Math.cos(ang) * a.range * 0.5, this.y + Math.sin(ang) * a.range * 0.5,
+          Math.cos(ang) * S.rand(40, 160), Math.sin(ang) * S.rand(40, 160),
+          S.rand(0.1, 0.22), 1.3, hasCloud ? 'rgba(190,238,255,0.9)' : 'rgba(255,245,220,0.85)'
+        );
+      }
+    }
+
+    if (this.t >= a.windup && this.t <= a.windup + a.active) {
+      S.Game.playerHitArc(this, this.face, a.range, a.arc, a.dmg, a.poise, this.attackHits);
+    }
+
+    if (this.t >= a.windup + a.active + a.recover) {
+      this.state = 'idle';
+      this.t = 0;
+      this.attack = null;
+      this.vx *= 0.2;
+      this.vy *= 0.2;
+    }
+  }
+
+  startRiposte(target) {
+    this.state = 'riposte';
+    this.t = 0;
+    this.riposteTarget = target;
+    this.didRiposte = false;
+    this.invuln = 0.5;
+    this.blocking = false;
+    this.face = Math.atan2(target.y - this.y, target.x - this.x);
+    this.vx = 0; this.vy = 0;
+    S.Audio.slash(true);
+  }
+
+  updateRiposte(dt) {
+    var e = this.riposteTarget;
+    if (e && !e.dead) {
+      var d = S.dist(this.x, this.y, e.x, e.y);
+      var ang = Math.atan2(e.y - this.y, e.x - this.x);
+      this.face = ang;
+      if (d > 56) {
+        this.vx = Math.cos(ang) * 320;
+        this.vy = Math.sin(ang) * 320;
+      } else {
+        this.vx = 0; this.vy = 0;
+      }
+      if (!this.didRiposte && this.t > 0.24) {
+        this.didRiposte = true;
+        if (S.dist(this.x, this.y, e.x, e.y) < 145) {
+          var riposteDmg = Math.round((e.riposteDamage || 100) * (this.stats.riposteMul || 1));
+          e.takeDamage(riposteDmg, 100, this.x, this.y, { riposte: true, statusHook: this.getStatusProcHook(1.4) });
+          S.fx.burst(e.x, e.y, 34, 'rgba(255,90,60,0.95)', 420, 2.6, 0.75);
+          S.fx.ring(e.x, e.y, 12, 220, 0.45, 'rgba(255,200,140,0.7)', 3);
+          S.Camera.shake(10, 0.32);
+          S.Game.hitstop = Math.max(S.Game.hitstop, 0.1);
+          S.Audio.hit(true);
+        }
+      }
+    } else {
+      this.vx = 0; this.vy = 0;
+    }
+    if (this.t > 0.7) {
+      this.state = 'idle';
+      this.t = 0;
+      this.riposteTarget = null;
+    }
+  }
+
+  updateHurt(dt) {
+    this.vx *= Math.pow(0.01, dt);
+    this.vy *= Math.pow(0.01, dt);
+    if (this.t >= this.hurtDur) { this.state = 'idle'; this.t = 0; }
+  }
+
+  takeDamage(dmg, sx, sy, opt) {
+    if (this.dead) return 0;
+    if (this.invuln > 0) return 0;
+    opt = opt || {};
+    var g = S.Game;
+    var from = Math.atan2(sy - this.y, sx - this.x);
+    var facing = Math.abs(S.angDiff(from, this.face)) < 1.4;
+
+    /* 云剑：正对着来袭方向出刀时，挡下这一击并把敌人朝随机方向打飞 */
+    if (g.cloudSword && this.state === 'attack' && opt.source && !opt.unblockable) {
+      if (Math.abs(S.angDiff(from, this.face)) < 1.15) {
+        var foe = opt.source;
+        var ka = Math.random() * S.TAU;
+        var kp = foe === g.boss ? 320 : 480;
+        foe.vx = Math.cos(ka) * kp;
+        foe.vy = Math.sin(ka) * kp;
+        foe.knockT = 0.45;
+        if (foe.act !== undefined) foe.act = null;
+        this.invuln = Math.max(this.invuln, 0.3);
+        S.Audio.parry();
+        S.fx.burst(this.x + Math.cos(from) * 24, this.y + Math.sin(from) * 24, 22, 'rgba(185,232,255,0.95)', 420, 2.2, 0.6);
+        S.fx.ring(this.x + Math.cos(from) * 18, this.y + Math.sin(from) * 18, 8, 260, 0.35, 'rgba(170,225,255,0.8)', 3);
+        S.Camera.shake(9, 0.3);
+        g.hitstop = Math.max(g.hitstop, 0.1);
+        g.addFloater(this.x, this.y - 30, '云剑 · 格挡', 'rgba(180,230,255,0.95)');
+        return 0;
+      }
+    }
+
+    /* 弹反判定 */
+    if (this.state === 'guard' && facing && this.parryT > 0 && !opt.unblockable) {
+      this.parryT = 0;
+      this.invuln = 0.35;
+      S.Audio.parry();
+      S.fx.burst(this.x + Math.cos(from) * 22, this.y + Math.sin(from) * 22, 24, 'rgba(255,236,180,1)', 460, 2.2, 0.6);
+      S.fx.ring(this.x + Math.cos(from) * 20, this.y + Math.sin(from) * 20, 8, 260, 0.35, 'rgba(255,240,200,0.8)', 3);
+      S.Camera.shake(9, 0.3);
+      g.hitstop = Math.max(g.hitstop, 0.12);
+      g.onParry(opt.source || null);
+      return 0;
+    }
+
+    var dr = this.stats ? (this.stats.damageReduction || 0) : 0;
+
+    /* 格挡减伤 */
+    var blocked = false;
+    if (this.state === 'guard' && facing && !opt.unblockable) {
+      var cost = dmg * 1.35;
+      if (this.st >= cost) {
+        blocked = true;
+        this.st -= cost;
+        this.stDelay = 0.7;
+        dmg = Math.max(3, dmg * 0.22 * (1 - dr));
+        this.vx -= Math.cos(from) * 150;
+        this.vy -= Math.sin(from) * 150;
+        S.Audio.block();
+        S.fx.burst(this.x + Math.cos(from) * 18, this.y + Math.sin(from) * 18, 10, 'rgba(205,225,255,0.9)', 260, 1.6, 0.3);
+        S.Camera.shake(4, 0.18);
+      } else {
+        this.st = 0;
+        this.stDelay = 0.9;
+        dmg = dmg * 0.55 * (1 - dr);
+        this.state = 'hurt';
+        this.hurtDur = 0.9;
+        this.t = 0;
+        this.blocking = false;
+        S.Audio.block();
+        g.msg('破防！', 'warn');
+        S.Camera.shake(9, 0.35);
+      }
+    } else {
+      dmg = dmg * (1 - dr);
+    }
+
+    this.hp -= dmg;
+    g.hpGhostWait = 0.32;
+    this.flash = blocked ? 0.45 : 1;
+    this.hurtFlash = blocked ? 0.35 : 1;
+    g.hitstop = Math.max(g.hitstop, opt.heavy ? 0.07 : 0.04);
+    if (!blocked) {
+      S.Camera.shake(6 + dmg * 0.16, 0.3);
+      S.Audio.hurt();
+      S.fx.burst(this.x, this.y, 12, 'rgba(190,40,35,0.9)', 260, 2.2, 0.5);
+    }
+
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.die();
+      return dmg;
+    }
+
+    var normalHurtDur = this.stats
+      ? +Math.max(0.16, 0.36 - (this.stats.poise - 40) * 0.004).toFixed(3)
+      : 0.36;
+    if (!blocked && this.state !== 'roll' && this.state !== 'riposte') {
+      if (!(this.state === 'hurt' && this.hurtDur > 0.5)) this.hurtDur = normalHurtDur;
+      this.state = 'hurt';
+      this.t = 0;
+      this.vx = -Math.cos(from) * (130 + dmg * 2.2);
+      this.vy = -Math.sin(from) * (130 + dmg * 2.2);
+    }
+    return dmg;
+  }
+
+  die() {
+    if (this.dead) return;
+    this.dead = true;
+    this.deathT = 0;
+    this.state = 'dead';
+    this.vx = 0; this.vy = 0;
+    S.Audio.death();
+    S.fx.burst(this.x, this.y, 30, 'rgba(150,30,25,0.9)', 320, 2.6, 1.0);
+    S.Game.onPlayerDeath();
+  }
+
+  draw(ctx) {
+    if (S.Renderer) S.Renderer.drawPlayer(ctx, this, S.Game);
+  }
+};
+
+/* =====================================================================
+ *  敌人
+ * ===================================================================== */
+S.ENEMY_STATS = {
+  hollow: {
+    name: '亡者士兵',
+    maxHp: 65, r: 19, moveSpeed: 124,
+    maxStamina: 60, staminaRegen: 20, staminaCost: 16,
+    attackSpeed: 1.0, attackDistance: 76, attackRange: 2.1, sectorArea: 6065,
+    attackPower: 15, damageReduction: 0, poise: 46,
+    aggro: 430, windup: 0.46, rec: 0.42, cool: 0.75, souls: 30,
+    statusBuildup: 0, statusProcChance: 0, statusResistance: 1.0, statusHookActive: false
+  },
+  archer: {
+    name: '骨弓手',
+    maxHp: 50, r: 18, moveSpeed: 104,
+    maxStamina: 50, staminaRegen: 20, staminaCost: 14,
+    attackSpeed: 1.0, attackDistance: 430, attackRange: 0, sectorArea: 0,
+    attackPower: 14, damageReduction: 0, poise: 26,
+    aggro: 560, windup: 0.85, rec: 0.5, cool: 1.7, souls: 25,
+    statusBuildup: 0, statusProcChance: 0, statusResistance: 0.9, statusHookActive: false
+  },
+  elite: {
+    name: '重甲亡者',
+    maxHp: 185, r: 24, moveSpeed: 134,
+    maxStamina: 110, staminaRegen: 24, staminaCost: 26,
+    attackSpeed: 1.0, attackDistance: 94, attackRange: 2.35, sectorArea: 10382,
+    attackPower: 27, damageReduction: 0.12, poise: 120,
+    aggro: 520, windup: 0.72, rec: 0.5, cool: 1.0, souls: 95,
+    statusBuildup: 0, statusProcChance: 0, statusResistance: 1.35, statusHookActive: false
+  },
+  boss: {
+    name: '灰烬之王 · 余焰',
+    maxHp: 560, r: 42, moveSpeed: 115,
+    maxStamina: 240, staminaRegen: 32, staminaCost: 36,
+    attackSpeed: 1.0, attackDistance: 168, attackRange: 2.6, sectorArea: 36691,
+    attackPower: 24, damageReduction: 0.15, poise: 240,
+    aggro: 900, windup: 0.55, rec: 0.95, cool: 1.2, souls: 600,
+    statusBuildup: 0, statusProcChance: 0, statusResistance: 1.6, statusHookActive: false
+  }
+};
+
+S.Enemy = class Enemy {
+  constructor(spawn) {
+    var st = S.ENEMY_STATS[spawn.type];
+    if (!st) st = S.ENEMY_STATS.hollow;
+    this.type = spawn.type;
+    this.stats = st;
+    this.spawn = { x: spawn.x, y: spawn.y };
+    this.room = spawn.room || null;
+    this.x = spawn.x;
+    this.y = spawn.y;
+    this.r = st.r;
+    this.hpMax = st.maxHp;
+    this.hp = st.maxHp;
+    this.stMax = st.maxStamina;
+    this.st = st.maxStamina;
+    this.stRegen = st.staminaRegen;
+    this.stDelay = 0;
+    this.staminaCost = st.staminaCost;
+    this.poiseMax = st.poise;
+    this.poise = st.poise;
+    this.poiseT = 0;
+    this.souls = st.souls;
+    this.name = st.name;
+    this.speed = st.moveSpeed;
+    this.range = st.attackDistance;
+    this.arc = st.attackRange;
+    this.dmg = st.attackPower;
+    this.damageReduction = st.damageReduction;
+    this.statusResistance = st.statusResistance;
+    this.lastStatusHook = null;
+    this.face = Math.PI;
+    this.state = 'idle';
+    this.t = 0;
+    this.windup = Math.max(0.06, st.windup / Math.max(0.4, st.attackSpeed || 1));
+    this.cool = S.rand(0.2, 1.1);
+    this.dead = false;
+    this.deathT = 0;
+    this.flash = 0;
+    this.barT = 0;
+    this.staggerDur = 2.0;
+    this.vx = 0;
+    this.vy = 0;
+    this.walkT = Math.random() * 10;
+    this.aggroed = false;
+    this.riposteDamage = 95;
+    this.knockT = 0;
+  }
+
+  get alive() { return !this.dead; }
+
+  reset() {
+    this.x = this.spawn.x;
+    this.y = this.spawn.y;
+    this.hp = this.hpMax;
+    this.st = this.stMax;
+    this.stDelay = 0;
+    this.poise = this.poiseMax;
+    this.lastStatusHook = null;
+    this.state = 'idle';
+    this.t = 0;
+    this.cool = S.rand(0.2, 1.2);
+    this.dead = false;
+    this.deathT = 0;
+    this.flash = 0;
+    this.barT = 0;
+    this.vx = 0; this.vy = 0;
+    this.aggroed = false;
+    this.face = Math.PI;
+    this.knockT = 0;
+  }
+
+  update(dt, g) {
+    if (this.dead) { this.deathT += dt; return; }
+    this.t += dt;
+    this.walkT += dt;
+    this.cool -= dt;
+    this.stDelay = Math.max(0, this.stDelay - dt);
+    this.flash = Math.max(0, this.flash - dt * 5);
+    this.barT = Math.max(0, this.barT - dt);
+
+    if (this.stDelay <= 0 && this.state !== 'windup' && this.state !== 'strike') {
+      this.st = Math.min(this.stMax, this.st + this.stRegen * dt);
+    }
+
+    if (this.poise < this.poiseMax) {
+      this.poiseT -= dt;
+      if (this.poiseT <= 0) this.poise = Math.min(this.poiseMax, this.poise + 16 * dt);
+    }
+
+    if (this.knockT > 0) {
+      this.knockT -= dt;
+      this.vx *= Math.pow(0.02, dt);
+      this.vy *= Math.pow(0.02, dt);
+      S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+      if (this.knockT <= 0) {
+        this.knockT = 0;
+        this.state = 'idle';
+        this.t = 0;
+        this.cool = 0.55;
+      }
+      return;
+    }
+
+    var p = g.player;
+    var d = S.dist(this.x, this.y, p.x, p.y);
+    var ang = Math.atan2(p.y - this.y, p.x - this.x);
+    var here = !this.room || this.room === g.currentRoom;
+    var atkSpd = Math.max(0.4, (this.stats && this.stats.attackSpeed) || 1);
+
+    switch (this.state) {
+      case 'idle':
+        this.vx = S.approach(this.vx, 0, 900 * dt);
+        this.vy = S.approach(this.vy, 0, 900 * dt);
+        this.face = S.turnToward(this.face, this.face + Math.sin(this.walkT) * 0.3, 0.6 * dt);
+        if (p.alive && here && d < this.stats.aggro) { this.state = 'chase'; this.t = 0; this.aggroed = true; }
+        break;
+
+      case 'chase':
+        this.face = S.turnToward(this.face, ang, 6.5 * dt);
+        if (!p.alive || !here || d > this.stats.aggro * 1.9) { this.state = 'idle'; this.t = 0; this.aggroed = false; break; }
+        if (this.type === 'archer') {
+          var ideal = Math.round(this.range * 0.70);
+          var toward = 0;
+          if (d > ideal + 60) toward = 1;
+          else if (d < ideal - 80) toward = -1;
+          var strafe = Math.sin(this.walkT * 1.1) > 0 ? 1 : -1;
+          var tvx = Math.cos(ang) * toward * this.speed + Math.cos(ang + Math.PI / 2) * strafe * this.speed * 0.4;
+          var tvy = Math.sin(ang) * toward * this.speed + Math.sin(ang + Math.PI / 2) * strafe * this.speed * 0.4;
+          this.vx = S.approach(this.vx, tvx, 1100 * dt);
+          this.vy = S.approach(this.vy, tvy, 1100 * dt);
+          if (this.cool <= 0 && d <= this.range && this.st >= this.staminaCost * 0.5) { this.startWindup(); }
+        } else {
+          if (d > this.range * 0.85) {
+            this.vx = S.approach(this.vx, Math.cos(ang) * this.speed, 1000 * dt);
+            this.vy = S.approach(this.vy, Math.sin(ang) * this.speed, 1000 * dt);
+          } else {
+            this.vx = S.approach(this.vx, 0, 1600 * dt);
+            this.vy = S.approach(this.vy, 0, 1600 * dt);
+            if (this.cool <= 0 && this.st >= this.staminaCost * 0.5) this.startWindup();
+          }
+        }
+        break;
+
+      case 'windup':
+        this.vx = S.approach(this.vx, 0, 1600 * dt);
+        this.vy = S.approach(this.vy, 0, 1600 * dt);
+        if (this.t < this.windup * 0.8) this.face = S.turnToward(this.face, ang, 7 * dt);
+        if (this.t >= this.windup) {
+          this.state = 'strike';
+          this.t = 0;
+          if (this.type === 'archer') {
+            var a = this.face + S.rand(-0.05, 0.05);
+            g.spawnProjectile(this.x + Math.cos(a) * 22, this.y + Math.sin(a) * 22, a, 400, this.dmg, { r: 8, kind: 'arrow' });
+            S.Audio.noise(0.2, 950, 1.3, 0.09);
+            this.vx = -Math.cos(a) * 70;
+            this.vy = -Math.sin(a) * 70;
+          } else {
+            var hit = this.arcHit(p);
+            this.vx = Math.cos(this.face) * 220;
+            this.vy = Math.sin(this.face) * 220;
+            S.fx.swing(this.x, this.y, this.face, this.arc, this.range * 1.1, 0.16, 'rgba(255,170,150,0.9)');
+            S.Audio.slash(this.type === 'elite');
+            S.Camera.shake(this.type === 'elite' ? 3 : 1.4, 0.12);
+            if (hit) p.takeDamage(this.dmg, this.x, this.y, { source: this, heavy: this.type === 'elite' });
+          }
+        }
+        break;
+
+      case 'strike':
+        this.vx *= Math.pow(0.02, dt);
+        this.vy *= Math.pow(0.02, dt);
+        if (this.t > 0.18) { this.state = 'recover'; this.t = 0; }
+        break;
+
+      case 'recover':
+        this.vx *= Math.pow(0.01, dt);
+        this.vy *= Math.pow(0.01, dt);
+        var recDur = Math.max(0.06, (this.stats.rec || 0.45) / atkSpd);
+        if (this.t > recDur) {
+          this.state = 'chase';
+          this.t = 0;
+          this.cool = ((this.stats.cool || 0.8) * S.rand(0.85, 1.15)) / atkSpd;
+        }
+        break;
+
+      case 'stagger':
+        this.vx *= Math.pow(0.01, dt);
+        this.vy *= Math.pow(0.01, dt);
+        if (this.t > this.staggerDur) {
+          this.state = 'recover';
+          this.t = 0;
+          this.poise = this.poiseMax;
+          this.cool = 0.25 / atkSpd;
+        }
+        break;
+    }
+
+    S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+  }
+
+  startWindup() {
+    var atkSpd = Math.max(0.4, (this.stats && this.stats.attackSpeed) || 1);
+    this.state = 'windup';
+    this.t = 0;
+    this.windup = Math.max(0.06, this.stats.windup * S.rand(0.9, 1.15) / atkSpd);
+    this.st = Math.max(0, this.st - this.staminaCost);
+    this.stDelay = 0.45;
+    this.cool = 99;
+  }
+
+  arcHit(p) {
+    if (!p.alive) return false;
+    var d = S.dist(this.x, this.y, p.x, p.y);
+    if (d > this.range + p.r) return false;
+    var ang = Math.atan2(p.y - this.y, p.x - this.x);
+    return Math.abs(S.angDiff(ang, this.face)) <= this.arc / 2;
+  }
+
+  takeDamage(dmg, poiseDmg, sx, sy, opt) {
+    if (this.dead) return;
+    opt = opt || {};
+    var dr = this.damageReduction || 0;
+    dmg = opt.riposte ? dmg : Math.max(1, Math.round(dmg * (1 - dr)));
+    if (opt.statusHook) {
+      var res = Math.max(0.1, this.statusResistance || 1.0);
+      this.lastStatusHook = {
+        buildup: +(opt.statusHook.buildup / res).toFixed(2),
+        rawBuildup: opt.statusHook.buildup,
+        procChance: opt.statusHook.procChance,
+        resistance: res,
+        active: false
+      };
+    }
+    this.hp -= dmg;
+    this.flash = 1;
+    this.barT = 5;
+    this.poise -= poiseDmg;
+    this.poiseT = 3;
+
+    S.fx.burst(this.x, this.y, opt.riposte ? 26 : 9, 'rgba(170,36,30,0.85)', 300, 2.2, 0.5);
+    for (var i = 0; i < 5; i++) {
+      var a = Math.random() * S.TAU;
+      S.fx.spark(this.x, this.y, Math.cos(a) * S.rand(80, 260), Math.sin(a) * S.rand(80, 260), S.rand(0.1, 0.25), 1.4, 'rgba(255,240,210,0.9)');
+    }
+
+    if (this.hp <= 0) { this.die(S.Game); return; }
+
+    var from = Math.atan2(this.y - sy, this.x - sx);
+    if (!opt.riposte) {
+      this.vx += Math.cos(from) * (poiseDmg > 30 ? 150 : 70);
+      this.vy += Math.sin(from) * (poiseDmg > 30 ? 150 : 70);
+    }
+
+    if (this.poise <= 0 && this.state !== 'stagger') {
+      this.stagger();
+    } else if (this.state === 'windup' && poiseDmg >= 30) {
+      this.state = 'recover';
+      this.t = 0;
+      this.cool = 0.45 / Math.max(0.4, (this.stats && this.stats.attackSpeed) || 1);
+    }
+  }
+
+  stagger() {
+    this.state = 'stagger';
+    this.t = 0;
+    this.poise = 0;
+    this.vx = 0;
+    this.vy = 0;
+    S.Audio.hit(true);
+    S.fx.ring(this.x, this.y, 14, 150, 0.45, 'rgba(255,220,150,0.5)', 2);
+    S.Camera.shake(5, 0.2);
+  }
+
+  die(g) {
+    if (this.dead) return;
+    this.dead = true;
+    this.state = 'dead';
+    this.deathT = 0;
+    this.vx = 0; this.vy = 0;
+    S.fx.burst(this.x, this.y, 28, 'rgba(170,36,30,0.9)', 340, 2.6, 0.85);
+    S.fx.ring(this.x, this.y, 8, 190, 0.5, 'rgba(200,70,50,0.55)', 2);
+    S.Audio.hit(true);
+    g.onEnemyKilled(this);
+  }
+
+  draw(ctx) {
+    if (S.Renderer) S.Renderer.drawEnemy(ctx, this);
+  }
+};
+
+/* =====================================================================
+ *  灰烬之王 · 余焰
+ * ===================================================================== */
+S.Boss = class Boss {
+  constructor(x, y) {
+    var st = S.ENEMY_STATS.boss;
+    this.stats = st;
+    this.x = x;
+    this.y = y;
+    this.r = st.r;
+    this.hpMax = st.maxHp;
+    this.hp = this.hpMax;
+    this.stMax = st.maxStamina;
+    this.st = this.stMax;
+    this.stRegen = st.staminaRegen;
+    this.stDelay = 0;
+    this.staminaCost = st.staminaCost;
+    this.speed = st.moveSpeed;
+    this.range = st.attackDistance;
+    this.arc = st.attackRange;
+    this.dmg = st.attackPower;
+    this.damageReduction = st.damageReduction;
+    this.poiseMax = st.poise;
+    this.poise = this.poiseMax;
+    this.poiseT = 0;
+    this.statusResistance = st.statusResistance;
+    this.lastStatusHook = null;
+    this.name = st.name;
+    this.souls = st.souls;
+    this.face = Math.PI;
+    this.state = 'sleep';
+    this.t = 0;
+    this.act = null;
+    this.cool = st.cool;
+    this.dead = false;
+    this.deathT = 0;
+    this.flash = 0;
+    this.barT = 0;
+    this.phase = 1;
+    this.active = false;
+    this.vx = 0;
+    this.vy = 0;
+    this.walkT = 0;
+    this.invuln = 0;
+    this.riposteDamage = 140;
+    this.staggerDur = 2.4;
+    this.dashHit = false;
+    this.emberT = 0;
+    this.room = null;
+    this.knockT = 0;
+  }
+
+  get alive() { return !this.dead; }
+
+  reset() {
+    this.x = S.World.bossSpawn.x;
+    this.y = S.World.bossSpawn.y;
+    this.hp = this.hpMax;
+    this.st = this.stMax;
+    this.stDelay = 0;
+    this.poise = this.poiseMax;
+    this.lastStatusHook = null;
+    this.state = 'sleep';
+    this.t = 0;
+    this.act = null;
+    this.cool = this.stats.cool;
+    this.dead = false;
+    this.deathT = 0;
+    this.flash = 0;
+    this.barT = 0;
+    this.phase = 1;
+    this.active = false;
+    this.vx = 0; this.vy = 0;
+    this.invuln = 0;
+    this.face = Math.PI;
+    this.knockT = 0;
+  }
+
+  activate(g) {
+    this.active = true;
+    this.state = 'chase';
+    this.t = 0;
+    this.cool = 1.0;
+    S.Audio.roar();
+    S.Camera.shake(14, 0.8);
+    g.msg('灰烬之王 · 余焰', 'boss');
+    S.fx.ring(this.x, this.y, 20, 700, 0.9, 'rgba(255,120,60,0.5)', 4);
+    for (var i = 0; i < 40; i++) {
+      var a = Math.random() * S.TAU;
+      S.fx.spark(this.x, this.y, Math.cos(a) * S.rand(100, 500), Math.sin(a) * S.rand(100, 500), S.rand(0.3, 0.8), 2, 'rgba(255,140,70,0.9)');
+    }
+  }
+
+  update(dt, g) {
+    if (this.dead) { this.deathT += dt; return; }
+    this.t += dt;
+    this.walkT += dt;
+    this.flash = Math.max(0, this.flash - dt * 4);
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.stDelay = Math.max(0, this.stDelay - dt);
+
+    if (!this.active) return;
+
+    if (this.stDelay <= 0 && !this.act && this.state !== 'transition' && this.state !== 'stagger') {
+      this.st = Math.min(this.stMax, this.st + this.stRegen * dt);
+    }
+
+    if (this.knockT > 0) {
+      this.knockT -= dt;
+      this.vx *= Math.pow(0.02, dt);
+      this.vy *= Math.pow(0.02, dt);
+      if (this.room) {
+        this.x = S.clamp(this.x, this.room.x0 + this.r, this.room.x1 - this.r);
+        this.y = S.clamp(this.y, this.room.y0 + this.r, this.room.y1 - this.r);
+      }
+      S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+      if (this.knockT <= 0) {
+        this.knockT = 0;
+        this.state = 'chase';
+        this.t = 0;
+        this.cool = 0.5;
+      }
+      return;
+    }
+
+    if (this.poise < this.poiseMax) {
+      this.poiseT -= dt;
+      if (this.poiseT <= 0) this.poise = Math.min(this.poiseMax, this.poise + 14 * dt);
+    }
+
+    if (this.phase === 1 && this.hp <= this.hpMax * 0.55 && this.state !== 'transition') {
+      this.startTransition(g);
+      return;
+    }
+
+    if (this.state === 'transition') {
+      this.vx = 0; this.vy = 0;
+      if (this.t > 2.2) {
+        this.phase = 2;
+        this.state = 'chase';
+        this.t = 0;
+        this.cool = 0.5;
+        S.Camera.shake(12, 0.6);
+        g.msg('余焰复燃', 'boss');
+      }
+      return;
+    }
+
+    if (this.state === 'stagger') {
+      this.vx *= Math.pow(0.01, dt);
+      this.vy *= Math.pow(0.01, dt);
+      if (this.t > this.staggerDur) {
+        this.state = 'chase';
+        this.t = 0;
+        this.poise = this.poiseMax;
+        this.cool = 0.3;
+      }
+      S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+      return;
+    }
+
+    var p = g.player;
+    var d = S.dist(this.x, this.y, p.x, p.y);
+
+    if (this.act) {
+      this.runAct(dt, g);
+    } else {
+      this.cool -= dt;
+      if (p.alive) this.face = S.turnToward(this.face, Math.atan2(p.y - this.y, p.x - this.x), 2.8 * dt);
+      if (this.cool <= 0 && p.alive && this.st >= this.staminaCost * 0.4) {
+        this.chooseAttack(g, d);
+      } else {
+        this.approach(dt, p, this.speed);
+      }
+    }
+
+    if (this.room) {
+      this.x = S.clamp(this.x, this.room.x0 + this.r, this.room.x1 - this.r);
+      this.y = S.clamp(this.y, this.room.y0 + this.r, this.room.y1 - this.r);
+    }
+    S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+
+    if (this.phase === 2 && this.alive) {
+      this.emberT -= dt;
+      if (this.emberT <= 0) {
+        this.emberT = 0.05;
+        S.fx.dot(this.x + S.rand(-30, 30), this.y + S.rand(-26, 26), S.rand(-14, 14), S.rand(-60, -20), S.rand(0.4, 0.9), S.rand(1, 2.4), 'rgba(255,140,60,0.85)', { drag: 1, add: true });
+      }
+    }
+  }
+
+  approach(dt, p, speed) {
+    var ang = Math.atan2(p.y - this.y, p.x - this.x);
+    var d = S.dist(this.x, this.y, p.x, p.y);
+    if (d > 90) {
+      this.vx = S.approach(this.vx, Math.cos(ang) * speed, 700 * dt);
+      this.vy = S.approach(this.vy, Math.sin(ang) * speed, 700 * dt);
+    } else {
+      this.vx = S.approach(this.vx, 0, 1000 * dt);
+      this.vy = S.approach(this.vy, 0, 1000 * dt);
+    }
+  }
+
+  aimAt(g) {
+    var p = g.player;
+    return Math.atan2(p.y - this.y, p.x - this.x);
+  }
+
+  chooseAttack(g, d) {
+    var pool;
+    if (d < 210) pool = ['combo', 'combo', 'slam', 'dash'];
+    else if (d < 520) pool = ['dash', 'combo', 'dash', 'slam'];
+    else pool = ['dash', 'dash', 'nova'];
+    if (this.phase === 2) {
+      pool = pool.concat(['nova', 'rain', 'rain']);
+      if (d < 240) pool.push('slam');
+    }
+    this.startAct(pool[S.randInt(0, pool.length - 1)], g);
+  }
+
+  startAct(name, g) {
+    var self = this;
+    var st = this.stats;
+    var atkSpd = Math.max(0.4, st.attackSpeed || 1);
+    var reachScale = st.attackDistance / 168;
+    var arcScale = st.attackRange / 2.6;
+    var dmgScale = st.attackPower / 24;
+
+    this.st = Math.max(0, this.st - this.staminaCost);
+    this.stDelay = 0.5;
+    this.act = { name: name, t: 0, i: 0, events: [], dur: 1 / atkSpd, tick: null };
+    this.vx = 0;
+    this.vy = 0;
+    var p = g.player;
+    var dir = Math.atan2(p.y - this.y, p.x - this.x);
+
+    if (name === 'combo') {
+      this.act.dur = 2.15 / atkSpd;
+      this.face = dir;
+      var comboArc = 2.6 * arcScale;
+      var comboRange = 168 * reachScale;
+      var comboDmg = Math.round(24 * dmgScale);
+      this.act.events = [
+        { at: 0.55 / atkSpd, fn: function () { self.doSwing(g, comboArc, comboRange, comboDmg); } },
+        { at: 0.98 / atkSpd, fn: function () { self.doSwing(g, comboArc, comboRange, comboDmg); } },
+        { at: 1.41 / atkSpd, fn: function () { self.doSwing(g, comboArc, comboRange, comboDmg); } }
+      ];
+    } else if (name === 'dash') {
+      this.act.dur = 1.9 / atkSpd;
+      this.face = dir;
+      var dashStart = 0.66 / atkSpd;
+      var dashEnd = Math.max(dashStart + 0.06, 1.02 / atkSpd);
+      var dashDmg = Math.round(32 * dmgScale);
+      var dashPad = 14 * reachScale;
+      this.act.events = [
+        {
+          at: dashStart, fn: function () {
+            self.face = self.aimAt(g);
+            self.dashHit = false;
+            S.Audio.slash(true);
+            S.fx.swing(self.x, self.y, self.face, 1.5 * arcScale, 120 * reachScale, 0.3 / atkSpd, 'rgba(255,130,70,0.85)');
+            for (var i = 0; i < 12; i++) {
+              var a = self.face + Math.PI + S.rand(-0.6, 0.6);
+              S.fx.dot(self.x, self.y + 10, Math.cos(a) * S.rand(60, 220), Math.sin(a) * S.rand(60, 220), S.rand(0.3, 0.6), S.rand(2, 5), 'rgba(130,120,130,0.2)', { drag: 2 });
+            }
+          }
+        }
+      ];
+      this.act.tick = function (dt) {
+        if (self.act && self.act.t > dashStart && self.act.t < dashEnd) {
+          self.vx = Math.cos(self.face) * 940;
+          self.vy = Math.sin(self.face) * 940;
+          if (!self.dashHit) {
+            var pl = g.player;
+            if (S.dist(self.x, self.y, pl.x, pl.y) < self.r + pl.r + dashPad) {
+              self.dashHit = true;
+              pl.takeDamage(dashDmg, self.x, self.y, { source: self, heavy: true });
+            }
+          }
+          if (Math.random() < dt * 30) {
+            S.fx.dot(self.x + S.rand(-12, 12), self.y + S.rand(0, 20), S.rand(-20, 20), S.rand(-30, 10), 0.4, S.rand(1.5, 3), 'rgba(150,140,140,0.2)', { drag: 2 });
+          }
+        } else {
+          self.vx *= Math.pow(0.05, dt);
+          self.vy *= Math.pow(0.05, dt);
+        }
+      };
+    } else if (name === 'slam') {
+      this.act.dur = 2.2 / atkSpd;
+      this.face = dir;
+      var slamRange = 250 * reachScale;
+      var slamDmg = Math.round(36 * dmgScale);
+      this.act.events = [
+        {
+          at: 0.95 / atkSpd, fn: function () {
+            self.vx = 0; self.vy = 0;
+            var pl = g.player;
+            if (pl.alive && S.dist(self.x, self.y, pl.x, pl.y) < slamRange + pl.r) {
+              pl.takeDamage(slamDmg, self.x, self.y, { source: self, unblockable: true, heavy: true });
+            }
+            S.fx.ring(self.x, self.y, 30, 950, 0.5, 'rgba(255,150,80,0.9)', 5);
+            S.fx.burst(self.x, self.y, 40, 'rgba(255,160,80,0.9)', 520, 3, 0.7);
+            S.Camera.shake(16, 0.5);
+            S.Audio.boom();
+            g.hitstop = Math.max(g.hitstop, 0.05);
+          }
+        }
+      ];
+    } else if (name === 'nova') {
+      this.act.dur = 1.9 / atkSpd;
+      var novaDmg = Math.round(18 * dmgScale);
+      this.act.events = [
+        {
+          at: 1.0 / atkSpd, fn: function () {
+            for (var i = 0; i < 10; i++) {
+              var a = self.face + i / 10 * S.TAU;
+              g.spawnProjectile(self.x + Math.cos(a) * 30, self.y + Math.sin(a) * 30, a, 300, novaDmg, { r: 10, kind: 'orb' });
+            }
+            S.fx.ring(self.x, self.y, 20, 300, 0.5, 'rgba(255,130,60,0.7)', 4);
+            S.Audio.boom();
+            S.Camera.shake(8, 0.4);
+          }
+        }
+      ];
+    } else if (name === 'rain') {
+      this.act.dur = 1.85 / atkSpd;
+      var rainDmg = Math.round(26 * dmgScale);
+      this.act.events = [
+        {
+          at: 0.85 / atkSpd, fn: function () {
+            var pl = g.player;
+            for (var i = 0; i < 5; i++) {
+              var tx = pl.x + S.rand(-150, 150);
+              var ty = pl.y + S.rand(-150, 150);
+              if (self.room) {
+                tx = S.clamp(tx, self.room.x0 + 60, self.room.x1 - 60);
+                ty = S.clamp(ty, self.room.y0 + 60, self.room.y1 - 60);
+              }
+              g.spawnHazard(tx, ty, 52, (0.85 + i * 0.13) / atkSpd, rainDmg);
+            }
+            S.Audio.noise(0.6, 300, 0.8, 0.15);
+          }
+        }
+      ];
+    }
+  }
+
+  doSwing(g, arc, range, dmg) {
+    this.face = S.turnToward(this.face, this.aimAt(g), 0.5);
+    S.fx.swing(this.x, this.y, this.face, arc, range * 0.95, 0.2, 'rgba(255,160,90,0.95)');
+    S.Audio.slash(true);
+    S.Camera.shake(5, 0.15);
+    this.vx = Math.cos(this.face) * 260;
+    this.vy = Math.sin(this.face) * 260;
+    var p = g.player;
+    if (!p.alive) return;
+    var d = S.dist(this.x, this.y, p.x, p.y);
+    if (d > range + p.r) return;
+    var ang = Math.atan2(p.y - this.y, p.x - this.x);
+    if (Math.abs(S.angDiff(ang, this.face)) > arc / 2) return;
+    p.takeDamage(dmg, this.x, this.y, { source: this, heavy: true });
+  }
+
+  runAct(dt, g) {
+    var a = this.act;
+    if (!a) return;
+    if (a.name !== 'dash') {
+      this.vx *= Math.pow(0.04, dt);
+      this.vy *= Math.pow(0.04, dt);
+    }
+    a.t += dt;
+    while (a.i < a.events.length && a.t >= a.events[a.i].at) {
+      var ev = a.events[a.i];
+      a.i++;
+      ev.fn();
+    }
+    if (a.tick) a.tick(dt);
+    if (a.t >= a.dur) {
+      var atkSpd = Math.max(0.4, (this.stats && this.stats.attackSpeed) || 1);
+      this.act = null;
+      this.state = 'chase';
+      this.t = 0;
+      this.cool = (this.phase === 2 ? S.rand(0.5, 0.95) : S.rand(0.8, 1.35)) / atkSpd;
+    }
+  }
+
+  startTransition(g) {
+    this.state = 'transition';
+    this.t = 0;
+    this.act = null;
+    this.invuln = 2.4;
+    this.vx = 0;
+    this.vy = 0;
+    S.Audio.roar();
+    S.Camera.shake(16, 1.0);
+    S.fx.ring(this.x, this.y, 30, 800, 0.9, 'rgba(255,120,50,0.8)', 6);
+    var p = g.player;
+    if (p.alive && p.invuln <= 0 && p.state !== 'riposte') {
+      var a = Math.atan2(p.y - this.y, p.x - this.x);
+      p.vx = Math.cos(a) * 520;
+      p.vy = Math.sin(a) * 520;
+      p.state = 'hurt';
+      p.hurtDur = 0.5;
+      p.t = 0;
+    }
+    g.msg('灰烬之王 · 二阶段', 'boss');
+  }
+
+  takeDamage(dmg, poiseDmg, sx, sy, opt) {
+    if (this.dead || this.invuln > 0) return;
+    opt = opt || {};
+    var dr = this.damageReduction || 0;
+    dmg = opt.riposte ? dmg : Math.max(1, Math.round(dmg * (1 - dr)));
+    if (opt.statusHook) {
+      var res = Math.max(0.1, this.statusResistance || 1.0);
+      this.lastStatusHook = {
+        buildup: +(opt.statusHook.buildup / res).toFixed(2),
+        rawBuildup: opt.statusHook.buildup,
+        procChance: opt.statusHook.procChance,
+        resistance: res,
+        active: false
+      };
+    }
+    this.hp -= dmg;
+    if (S.Game) S.Game.bossHpGhostWait = 0.35;
+    this.flash = 1;
+    this.barT = 5;
+    this.poise -= poiseDmg;
+    this.poiseT = 4;
+
+    S.fx.burst(this.x, this.y, 14, 'rgba(190,44,32,0.9)', 340, 2.6, 0.55);
+    for (var i = 0; i < 6; i++) {
+      var ang = Math.random() * S.TAU;
+      S.fx.spark(this.x, this.y, Math.cos(ang) * S.rand(100, 300), Math.sin(ang) * S.rand(100, 300), S.rand(0.12, 0.3), 1.6, 'rgba(255,240,210,0.9)');
+    }
+
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.die(S.Game);
+      return;
+    }
+
+    if (this.poise <= 0 && this.state !== 'stagger' && this.state !== 'transition') {
+      this.state = 'stagger';
+      this.t = 0;
+      this.poise = 0;
+      this.act = null;
+      this.vx = 0;
+      this.vy = 0;
+      S.Audio.hit(true);
+      S.fx.ring(this.x, this.y, 20, 260, 0.6, 'rgba(255,220,150,0.7)', 3);
+      S.Camera.shake(8, 0.3);
+    }
+  }
+
+  die(g) {
+    if (this.dead) return;
+    this.dead = true;
+    this.state = 'dead';
+    this.deathT = 0;
+    this.act = null;
+    S.Audio.roar();
+    S.Camera.shake(18, 1.2);
+    S.fx.burst(this.x, this.y, 70, 'rgba(255,150,70,0.95)', 620, 3.4, 1.4);
+    S.fx.ring(this.x, this.y, 30, 1200, 0.9, 'rgba(255,170,90,0.8)', 6);
+    g.onBossKilled(this);
+  }
+
+  draw(ctx) {
+    if (S.Renderer) S.Renderer.drawBoss(ctx, this);
+  }
+};
+
+/* =====================================================================
+ *  弹道 / 地面陷阱
+ * ===================================================================== */
+S.Projectile = class Projectile {
+  constructor(x, y, angle, speed, dmg, opts) {
+    opts = opts || {};
+    this.x = x; this.y = y;
+    this.vx = Math.cos(angle) * speed;
+    this.vy = Math.sin(angle) * speed;
+    this.angle = angle;
+    this.r = opts.r || 9;
+    this.dmg = dmg;
+    this.life = opts.life || 3.2;
+    this.hostile = opts.hostile !== false;
+    this.kind = opts.kind || 'orb';
+    this.dead = false;
+    this.trailT = 0;
+    this.color = opts.color || 'rgba(255,140,60,1)';
+  }
+
+  update(dt, g) {
+    this.life -= dt;
+    if (this.life <= 0) { this.dead = true; return; }
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.trailT += dt;
+    if (this.trailT > 0.016) {
+      this.trailT = 0;
+      S.fx.dot(this.x + S.rand(-4, 4), this.y + S.rand(-4, 4), S.rand(-20, 20), S.rand(-20, 20), S.rand(0.2, 0.4), this.r * 0.55, 'rgba(255,150,70,0.55)', { drag: 2, add: true });
+    }
+    if (S.World.pointInWall(this.x, this.y, this.r * 0.5)) { this.explode(g); return; }
+    var p = g.player;
+    if (this.hostile && p.alive && S.dist(this.x, this.y, p.x, p.y) < p.r + this.r) {
+      p.takeDamage(this.dmg, this.x - this.vx * 0.02, this.y - this.vy * 0.02, {});
+      this.explode(g);
+    }
+  }
+
+  explode() {
+    if (this.dead) return;
+    this.dead = true;
+    S.fx.burst(this.x, this.y, 14, 'rgba(255,150,70,0.9)', 260, 2.4, 0.5);
+    S.fx.ring(this.x, this.y, 4, 160, 0.3, 'rgba(255,180,100,0.6)', 2);
+  }
+
+  draw(ctx) {
+    if (S.Renderer) S.Renderer.drawProjectile(ctx, this);
+  }
+};
+
+S.Hazard = class Hazard {
+  constructor(x, y, r, delay, dmg) {
+    this.x = x;
+    this.y = y;
+    this.r = r;
+    this.delay = delay;
+    this.dmg = dmg;
+    this.t = 0;
+    this.exploded = false;
+    this.dead = false;
+    this.after = 0;
+  }
+
+  update(dt, g) {
+    this.t += dt;
+    if (!this.exploded && this.t >= this.delay) {
+      this.exploded = true;
+      var p = g.player;
+      if (p.alive && S.dist(this.x, this.y, p.x, p.y) < this.r + p.r) {
+        p.takeDamage(this.dmg, this.x, this.y, { unblockable: true, heavy: true });
+      }
+      S.fx.ring(this.x, this.y, this.r * 0.2, 700, 0.35, 'rgba(255,150,70,0.85)', 4);
+      S.fx.burst(this.x, this.y, 18, 'rgba(255,170,90,0.9)', 340, 2.6, 0.5);
+      S.Camera.shake(6, 0.3);
+      S.Audio.boom();
+    }
+    if (this.exploded) {
+      this.after += dt;
+      if (this.after > 0.45) this.dead = true;
+    }
+  }
+
+  draw(ctx) {
+    if (S.Renderer) S.Renderer.drawHazard(ctx, this);
+  }
+};

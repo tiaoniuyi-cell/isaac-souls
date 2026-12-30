@@ -1,0 +1,1013 @@
+/* =====================================================================
+ *  灰烬余火 · ASHES REMAIN
+ *  game.js —— 游戏主循环 / 状态机 / 分支地图推进 / 终焉结局 / 启动入口
+ * ===================================================================== */
+var S = (window.S = window.S || {});
+
+S.Game = {
+  canvas: null,
+  ctx: null,
+  state: 'title',
+  player: null,
+  enemies: [],
+  boss: null,
+  projectiles: [],
+  hazards: [],
+  souls: 0,
+  kills: 0,
+  time: 0,
+  hitstop: 0,
+  hitstopBuf: null,
+  hurtFlash: 0,
+  hpGhost: 110,
+  hpGhostWait: 0,
+  bossHpGhost: 560,
+  bossHpGhostWait: 0,
+  msgs: [],
+  floaters: [],
+  banner: null,
+  bossActive: false,
+  bossDefeated: false,
+  currentRoom: null,
+  sealedRoom: null,
+  floor: 1,
+  biomeId: 'lothric',
+  isSecret: false,
+  route: [],
+  portals: [],
+  stairs: null,
+  endingAltar: null,
+  ending: null,
+  endingChoiceIndex: 0,
+  endingChoiceT: 0,
+  endingMouseX: -1,
+  endingMouseY: -1,
+  selectedClassId: 'vagabond',
+  classSelectIndex: 0,
+  classSelectT: 0,
+  classMouseX: -1,
+  classMouseY: -1,
+  statusOpen: false,
+  victoryT: 0,
+  stairT: 0,
+  cloudSword: false,
+  deadT: 0,
+  emberT: 0,
+  lastTs: 0,
+  running: false,
+  MINIMAP: { cell: 24, right: 32, top: 94, pad: 10 },
+
+  bounds: function () {
+    return S.World.bounds;
+  },
+
+  init: function (canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    S.Input.init(canvas);
+    this.biomeId = S.Biomes.START_ID;
+    this.floor = 1;
+    this.isSecret = false;
+    this.route = [this.biomeId];
+    S.World.init(1, this.biomeId);
+    S.Renderer.init();
+
+    S.Camera.snap(S.World.playerStart.x, S.World.playerStart.y, this.bounds());
+    this.clearHitstopBuf();
+    this.state = 'title';
+
+    var self = this;
+    this.boundLoop = function (ts) { self.loop(ts); };
+    this.running = true;
+    requestAnimationFrame(this.boundLoop);
+  },
+
+  loop: function (ts) {
+    var dt = this.lastTs ? (ts - this.lastTs) / 1000 : 0.016;
+    this.lastTs = ts;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    this.update(dt);
+    this.draw();
+    S.Input.endFrame();
+    if (this.running) requestAnimationFrame(this.boundLoop);
+  },
+
+  /* ==================================================================
+   *  主流程与分支切换
+   * ================================================================== */
+  openClassSelect: function () {
+    var order = (S.CLASSES && S.CLASSES.ORDER) || ['vagabond', 'hero', 'warrior', 'bandit'];
+    var cls = S.CLASSES && S.CLASSES.get ? S.CLASSES.get(this.selectedClassId) : null;
+    this.selectedClassId = cls ? cls.id : (this.selectedClassId || order[0]);
+    var idx = order.indexOf(this.selectedClassId);
+    this.classSelectIndex = idx >= 0 ? idx : 0;
+    this.classSelectT = 0;
+    this.classMouseX = S.Input.mouse.x;
+    this.classMouseY = S.Input.mouse.y;
+    this.statusOpen = false;
+    this.clearHitstopBuf();
+    this.state = 'class_select';
+    S.Audio.ui();
+  },
+
+  startRun: function (startBiomeId, classId) {
+    var b = S.Biomes.get(startBiomeId || S.Biomes.START_ID);
+    var cls = S.CLASSES && S.CLASSES.get ? S.CLASSES.get(classId || this.selectedClassId) : null;
+    this.selectedClassId = cls ? cls.id : (classId || this.selectedClassId || 'vagabond');
+    this.statusOpen = false;
+    this.player = null;
+    this.souls = 0;
+    this.kills = 0;
+    this.time = 0;
+    this.biomeId = b.id;
+    this.floor = b.isSecret ? 4 : b.tier;
+    this.isSecret = !!b.isSecret;
+    this.route = [b.id];
+    this.ending = null;
+    this.cloudSword = false;
+    this.enterFloor(true, b.id);
+    this.msg('穿过石室 · 寻访王座厅讨伐灰烬之王', 'normal', 4.6);
+    S.Audio.rest();
+  },
+
+  /* 通过王座厅传送门进入下一区域（支持分支选择 / 秘境 / 初始火炉） */
+  descend: function (portalOrBiomeId) {
+    var targetId = null;
+    if (typeof portalOrBiomeId === 'string') {
+      targetId = portalOrBiomeId;
+    } else if (portalOrBiomeId && portalOrBiomeId.biomeId) {
+      targetId = portalOrBiomeId.biomeId;
+    } else {
+      var near = this.nearestPortal();
+      if (near) targetId = near.biomeId;
+      else if (this.portals && this.portals.length) targetId = this.portals[0].biomeId;
+    }
+    if (!targetId) return;
+
+    var target = S.Biomes.get(targetId);
+    this.portals = [];
+    this.stairs = null;
+    this.endingAltar = null;
+    this.biomeId = target.id;
+    this.isSecret = !!target.isSecret;
+    this.floor = target.isSecret ? 4 : target.tier;
+    this.route.push(target.id);
+
+    this.enterFloor(false, target.id);
+    if (target.isSecret) {
+      this.msg('已踏入隐秘之地 · 击败此间之王后将直抵初始火炉', 'rest', 4.2);
+    } else if (target.isFinale) {
+      this.msg('终焉将至 · 于初始火炉裁决传火与灭火', 'boss', 4.2);
+    } else {
+      this.msg('击败本层灰烬之王 · 开启前路之门', 'normal', 4.0);
+    }
+    S.Audio.portal();
+  },
+
+  /* 生成一层新地图并初始化玩家 / 敌人 / Boss；fresh=true 时新建满血角色 */
+  enterFloor: function (fresh, targetBiomeId) {
+    if (targetBiomeId) this.biomeId = targetBiomeId;
+    this.statusOpen = false;
+    var b = S.Biomes.get(this.biomeId);
+    var genFloor = b.isSecret ? 4 : this.floor;
+    S.World.generate(genFloor, b.id);
+    S.Renderer.onBiomeChange(b.id);
+
+    if (fresh || !this.player) {
+      this.player = new S.Player(S.World.playerStart.x, S.World.playerStart.y, this.selectedClassId);
+    } else {
+      var p0 = this.player;
+      p0.dead = false;
+      p0.x = S.World.playerStart.x;
+      p0.y = S.World.playerStart.y;
+      p0.state = 'idle';
+      p0.t = 0;
+      p0.invuln = 0.8;
+      p0.vx = 0;
+      p0.vy = 0;
+      p0.attack = null;
+      p0.riposteTarget = null;
+      p0.parryT = 0;
+      p0.stDelay = 0;
+      p0.blocking = false;
+      p0.flash = 0;
+      p0.hurtFlash = 0;
+      p0.st = p0.stMax;
+      p0.hp = Math.min(p0.hp, p0.hpMax);
+    }
+
+    this.enemies = [];
+    for (var i = 0; i < S.World.spawns.length; i++) {
+      var sp = S.World.spawns[i];
+      var en = new S.Enemy(sp);
+      en.room = sp.room;
+      this.enemies.push(en);
+    }
+    this.boss = new S.Boss(S.World.bossSpawn.x, S.World.bossSpawn.y);
+    this.boss.room = S.World.bossRoom;
+    this.projectiles = [];
+    this.hazards = [];
+    this.msgs = [];
+    this.floaters = [];
+    this.portals = [];
+    this.stairs = null;
+    this.endingAltar = null;
+    this.stairT = 0;
+    this.currentRoom = S.World.startRoom;
+    this.sealedRoom = null;
+    this.bossActive = false;
+    this.bossDefeated = false;
+    this.hitstop = 0;
+    this.clearHitstopBuf();
+    this.hurtFlash = 0;
+    this.hpGhost = this.player.hp;
+    this.hpGhostWait = 0;
+    this.bossHpGhost = this.boss.hp;
+    this.bossHpGhostWait = 0;
+    this.state = 'play';
+    S.World.unsealAll();
+    S.fx.clear();
+    S.Camera.snap(this.player.x, this.player.y, this.bounds());
+
+    this.showBanner(b.name, b.en, b.palette.bannerColor, b.palette.bannerGlow, 3.6);
+  },
+
+  showBanner: function (title, sub, color, glow, dur) {
+    this.banner = {
+      title: title,
+      sub: sub || '',
+      color: color || '#e0d2b2',
+      glow: glow || 'rgba(255,160,80,0.4)',
+      t: 0,
+      dur: dur || 3.4
+    };
+  },
+
+  startBossFight: function () {
+    this.bossActive = true;
+    this.bossHpGhost = this.boss.hp;
+    this.bossHpGhostWait = 0;
+    this.boss.activate(this);
+    S.World.sealRoom(S.World.bossRoom);
+    this.sealedRoom = S.World.bossRoom;
+    S.World.eject(this.player, 220, S.World.bossRoom.cx, S.World.bossRoom.cy);
+    this.msg('雾门已封', 'warn', 2.0);
+  },
+
+  refreshSeals: function () {
+    var want = null;
+    var p = this.player;
+    if (this.bossActive && !this.bossDefeated) {
+      want = S.World.bossRoom;
+    } else if (this.currentRoom && p && p.alive && this.roomHasEnemies(this.currentRoom)) {
+      if (this.sealedRoom === this.currentRoom ||
+          !S.World.nearDoor(this.currentRoom, p.x, p.y, p.r + 18)) {
+        want = this.currentRoom;
+      }
+    }
+    if (want === this.sealedRoom) return;
+
+    var prev = this.sealedRoom;
+    this.sealedRoom = want;
+    if (want) {
+      S.World.sealRoom(want);
+      if (want !== S.World.bossRoom) this.msg('雾门锁闭 · 清空房间才能离开', 'warn', 2.0);
+    } else {
+      S.World.unsealAll();
+      if (prev && prev !== S.World.bossRoom) this.msg('房间已清空 · 雾门开启', 'rest', 1.6);
+    }
+  },
+
+  roomHasEnemies: function (room) {
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      if (!e.dead && e.room === room) return true;
+    }
+    return false;
+  },
+
+  enterRoom: function (room) {
+    if (room.type === 'treasure') this.msg(room.name || '宝箱房', 'area', 2.2);
+    else if (room.type === 'shop') this.msg(room.name || '商店', 'area', 2.2);
+    else if (room.type === 'boss' && !this.bossDefeated) this.msg(room.name || '王座厅', 'area', 2.2);
+  },
+
+  onEnemyKilled: function (e) {
+    this.souls += e.souls;
+    this.kills++;
+    this.addFloater(e.x, e.y - 26, '+' + e.souls + ' 魂', 'rgba(244,218,154,0.95)');
+    S.Camera.shake(3, 0.18);
+  },
+
+  onBossKilled: function (b) {
+    this.bossDefeated = true;
+    this.bossActive = false;
+    S.World.unsealAll();
+    this.sealedRoom = null;
+    this.souls += b.souls;
+    this.kills++;
+    this.projectiles.length = 0;
+    this.hazards.length = 0;
+    this.addFloater(b.x, b.y - 48, '+' + b.souls + ' 魂', 'rgba(255,220,152,0.96)');
+    this.hitstop = 0.2;
+    this.hurtFlash = 0;
+    this.showBanner('灰烬之王 已陨落', 'HEIR OF FIRE DESTROYED', '#f2d08e', 'rgba(255,156,64,0.52)', 3.6);
+
+    var br = S.World.bossRoom;
+    var cur = S.Biomes.get(this.biomeId);
+    if (!br) return;
+
+    if (cur.isFinale) {
+      /* 第 5 层终焉：王座厅中央燃起「初始之火」，上前按 E 抉择传火 / 灭火 */
+      this.portals = [];
+      this.endingAltar = { x: br.cx, y: br.cy, t: 0 };
+      this.stairs = this.endingAltar;
+      this.msg('初始之火已燃起 · 上前按 E 抉择传火或灭火', 'rest', 5.0);
+    } else {
+      this.portals = S.Biomes.makePortals(this.biomeId, br.cx, br.cy);
+      this.stairs = this.portals[0] || null;
+      if (this.portals.length >= 3) {
+        this.msg('三道传送门已开启 · 终焉火炉与双秘境任择其一', 'rest', 4.5);
+      } else if (this.portals.length === 2) {
+        this.msg('两道分支之门已开启 · 靠近按 E 择路前行', 'rest', 4.0);
+      } else {
+        this.msg('通往下一层的门已开启 · 靠近按 E 前行', 'rest', 3.6);
+      }
+    }
+  },
+
+  onPlayerDeath: function () {
+    if (this.state !== 'play') return;
+    this.statusOpen = false;
+    this.clearHitstopBuf();
+    this.state = 'dead';
+    this.deadT = 0;
+    S.Camera.shake(6, 0.5);
+  },
+
+  onParry: function (source) {
+    if (source) {
+      if (source === this.boss) {
+        source.state = 'stagger';
+        source.t = 0;
+        source.poise = 0;
+        source.act = null;
+        source.vx = 0;
+        source.vy = 0;
+        S.fx.ring(source.x, source.y, 20, 240, 0.5, 'rgba(255,220,150,0.7)', 3);
+      } else if (typeof source.stagger === 'function') {
+        source.staggerDur = Math.max(source.staggerDur || 2, 2.2);
+        source.stagger();
+        source.t = 0;
+      }
+    }
+    this.msg('弹反', 'parry', 1.1);
+    this.souls += 5;
+  },
+
+  riposteTarget: function () {
+    var p = this.player;
+    if (!p || !p.alive) return null;
+    var best = null;
+    var bd = 1e9;
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      if (e.dead || e.state !== 'stagger') continue;
+      var d = S.dist(p.x, p.y, e.x, e.y);
+      if (d < 125 && d < bd) { bd = d; best = e; }
+    }
+    var b = this.boss;
+    if (b && !b.dead && b.active && b.state === 'stagger') {
+      var db = S.dist(p.x, p.y, b.x, b.y);
+      if (db < 165 && db < bd) { bd = db; best = b; }
+    }
+    return best;
+  },
+
+  nearestPortal: function () {
+    var p = this.player;
+    if (!p || !p.alive || !this.portals || !this.portals.length) return null;
+    var best = null;
+    var bd = 105;
+    for (var i = 0; i < this.portals.length; i++) {
+      var pt = this.portals[i];
+      var d = S.dist(p.x, p.y, pt.x, pt.y);
+      if (d < bd) { bd = d; best = pt; }
+    }
+    return best;
+  },
+
+  interact: function () {
+    var p = this.player;
+    if (!p || !p.alive || this.state !== 'play') return;
+    var target = this.riposteTarget();
+    if (target) { p.startRiposte(target); return; }
+    if (this.endingAltar && S.dist(p.x, p.y, this.endingAltar.x, this.endingAltar.y) < 115) {
+      this.openEndingChoice();
+      return;
+    }
+    var portal = this.nearestPortal();
+    if (portal) { this.descend(portal); return; }
+  },
+
+  openEndingChoice: function () {
+    this.statusOpen = false;
+    this.clearHitstopBuf();
+    this.state = 'ending_choice';
+    this.endingChoiceIndex = 0;
+    this.endingChoiceT = 0;
+    this.endingMouseX = S.Input.mouse.x;
+    this.endingMouseY = S.Input.mouse.y;
+    S.Audio.ui();
+  },
+
+  chooseEnding: function (choice) {
+    this.ending = choice === 'extinguish' ? 'extinguish' : 'link';
+    this.state = 'victory';
+    this.victoryT = 0;
+    this.clearHitstopBuf();
+    S.fx.clear();
+    if (this.ending === 'link') {
+      S.Audio.endingLink();
+      S.fx.burst(S.W / 2, 136, 42, 'rgba(255,188,92,0.92)', 260, 2.4, 1.3);
+    } else {
+      S.Audio.endingFade();
+      S.fx.burst(S.W / 2, 136, 28, 'rgba(176,204,252,0.82)', 180, 1.9, 1.4);
+    }
+  },
+
+  /* ==================================================================
+   *  顿帧输入保留
+   * ================================================================== */
+  clearHitstopBuf: function () {
+    this.hitstopBuf = { keys: Object.create(null), leftHit: false, rightHit: false };
+  },
+
+  captureHitstopInput: function () {
+    if (!this.hitstopBuf) this.clearHitstopBuf();
+    var buf = this.hitstopBuf;
+    var inp = S.Input;
+    var watch = ['Space', 'KeyE', 'ShiftLeft', 'ShiftRight'];
+    for (var i = 0; i < watch.length; i++) {
+      if (inp.justPressed(watch[i])) buf.keys[watch[i]] = true;
+    }
+    if (inp.mouse.leftHit) buf.leftHit = true;
+    if (inp.mouse.rightHit) buf.rightHit = true;
+  },
+
+  flushHitstopInput: function () {
+    var buf = this.hitstopBuf;
+    if (!buf) return;
+    var inp = S.Input;
+    for (var code in buf.keys) {
+      if (buf.keys[code]) inp.pressed[code] = true;
+    }
+    if (buf.leftHit) inp.mouse.leftHit = true;
+    if (buf.rightHit) inp.mouse.rightHit = true;
+    this.clearHitstopBuf();
+  },
+
+  /* ==================================================================
+   *  更新循环
+   * ================================================================== */
+  update: function (dt) {
+    var muteHit = S.Input.justPressed('KeyM');
+    if (muteHit) {
+      S.Audio.setMuted(!S.Audio.muted);
+      if (this.state === 'play' || this.state === 'paused') {
+        this.msg(S.Audio.muted ? '已静音' : '音效开启', 'normal', 0.9);
+      }
+    }
+
+    if (this.state === 'title') {
+      this.updateTitle(dt, muteHit);
+      return;
+    }
+    if (this.state === 'class_select') {
+      this.updateClassSelect(dt, muteHit);
+      return;
+    }
+    if (this.state === 'paused') {
+      if (S.Input.justPressed('Escape')) this.state = 'play';
+      return;
+    }
+    if (this.state === 'ending_choice') {
+      this.updateEndingChoice(dt);
+      return;
+    }
+    if (this.state === 'victory') {
+      this.updateVictory(dt, muteHit);
+      return;
+    }
+    if (this.state === 'dead') {
+      this.deadT += dt;
+      this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.4);
+      this.hpGhost = Math.max(0, this.hpGhost - 95 * dt);
+      this.ambient(dt);
+      S.fx.update(dt);
+      S.Renderer.updateWeather(dt * 0.5, this.biomeId);
+      S.Camera.update(dt);
+      if (this.deadT > 1.2 && !muteHit && (S.Input.anyPressed || S.Input.mouse.leftHit)) this.startRun(null, this.selectedClassId);
+      return;
+    }
+
+    /* ---- 游戏中：属性面板开关优先处理，开启时冻结计时与战斗 ---- */
+    var inp = S.Input;
+    var toggleKey = inp.justPressed('KeyC') || inp.justPressed('Tab');
+    var mx = inp.mouse.x, my = inp.mouse.y;
+    var sb = S.HUD && S.HUD.STATUS_TOGGLE_BTN;
+    var spRect = S.HUD && S.HUD.STATUS_PANEL_RECT;
+    var scBtn = S.HUD && S.HUD.STATUS_CLOSE_BTN;
+    var hitRect = function (r) {
+      return !!(r && mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h);
+    };
+    var clickToggle = inp.mouse.leftHit && hitRect(sb);
+
+    if (this.statusOpen) {
+      var clickClose = inp.mouse.leftHit && (hitRect(scBtn) || !hitRect(spRect));
+      if (toggleKey || inp.justPressed('Escape') || clickToggle || clickClose) {
+        this.statusOpen = false;
+        this.clearHitstopBuf();
+        S.Audio.ui();
+      }
+      return;
+    }
+    if (toggleKey || clickToggle) {
+      this.statusOpen = true;
+      this.clearHitstopBuf();
+      S.Audio.ui();
+      return;
+    }
+
+    this.time += dt;
+    if (S.Input.justPressed('Escape')) {
+      this.clearHitstopBuf();
+      this.state = 'paused';
+      return;
+    }
+
+    var p = this.player;
+    if (this.hitstop > 0) {
+      this.captureHitstopInput();
+      this.hitstop = Math.max(0, this.hitstop - dt);
+      S.fx.update(dt * 0.4);
+      S.Camera.update(dt);
+      return;
+    }
+    this.flushHitstopInput();
+
+    p.update(dt);
+
+    if (p.alive) {
+      var room = S.World.roomAt(p.x, p.y);
+      if (room && room !== this.currentRoom) {
+        this.currentRoom = room;
+        if (!room.visited) { room.visited = true; this.enterRoom(room); }
+      }
+    }
+    this.refreshSeals();
+
+    /* 拾取云剑 */
+    var it = S.World.item;
+    if (it && !it.taken && p.alive && S.dist(p.x, p.y, it.x, it.y) < 52) {
+      it.taken = true;
+      var hadSword = this.cloudSword;
+      this.cloudSword = true;
+      S.Audio.pickup();
+      this.msg(hadSword ? '云剑 · 已经在身上' : '获得 云剑 · 出刀格挡来袭', 'rest', 2.8);
+      this.addFloater(it.x, it.y - 34, '云剑', 'rgba(170,228,255,0.95)');
+      S.fx.ring(it.x, it.y, 10, 190, 0.6, 'rgba(160,225,255,0.7)', 2);
+      S.fx.burst(it.x, it.y, 26, 'rgba(190,235,255,0.9)', 280, 2, 0.7);
+    }
+
+    var i;
+    for (i = 0; i < this.enemies.length; i++) this.enemies[i].update(dt, this);
+    if (this.boss) this.boss.update(dt, this);
+
+    for (i = this.projectiles.length - 1; i >= 0; i--) {
+      this.projectiles[i].update(dt, this);
+      if (this.projectiles[i].dead) this.projectiles.splice(i, 1);
+    }
+    for (i = this.hazards.length - 1; i >= 0; i--) {
+      this.hazards[i].update(dt, this);
+      if (this.hazards[i].dead) this.hazards.splice(i, 1);
+    }
+
+    /* 触发 Boss 战 */
+    if (p.alive && !this.bossActive && !this.bossDefeated && this.boss && !this.boss.dead &&
+        this.currentRoom === S.World.bossRoom &&
+        !S.World.nearDoor(this.currentRoom, p.x, p.y, p.r + 16)) {
+      this.startBossFight();
+    }
+
+    this.separate();
+
+    /* 传送门与初始之火的上升粒子 */
+    if ((this.portals && this.portals.length) || this.endingAltar) {
+      this.stairT -= dt;
+      if (this.stairT <= 0) {
+        this.stairT = 0.08;
+        if (this.endingAltar) {
+          S.fx.dot(
+            this.endingAltar.x + S.rand(-32, 32), this.endingAltar.y + S.rand(-6, 12),
+            S.rand(-12, 12), S.rand(-88, -34),
+            S.rand(0.7, 1.4), S.rand(1.0, 2.4), 'rgba(255,196,98,0.88)', { drag: 0.4, add: true }
+          );
+        } else {
+          for (i = 0; i < this.portals.length; i++) {
+            var pt = this.portals[i];
+            S.fx.dot(
+              pt.x + S.rand(-26, 26), pt.y + S.rand(0, 14),
+              S.rand(-8, 8), S.rand(-70, -30),
+              S.rand(0.6, 1.3), S.rand(0.9, 2.1), pt.color[0], { drag: 0.4, add: true }
+            );
+          }
+        }
+      }
+    }
+
+    this.hurtFlash = p.hurtFlash;
+
+    /* 魂系延迟掉血条（玩家 + Boss） */
+    if (this.hpGhost > p.hp) {
+      if (this.hpGhostWait > 0) this.hpGhostWait -= dt;
+      else this.hpGhost = Math.max(p.hp, this.hpGhost - 62 * dt);
+    } else {
+      this.hpGhost = p.hp;
+      this.hpGhostWait = 0;
+    }
+
+    if (this.boss && this.bossActive) {
+      if (this.bossHpGhost > this.boss.hp) {
+        if (this.bossHpGhostWait > 0) this.bossHpGhostWait -= dt;
+        else this.bossHpGhost = Math.max(this.boss.hp, this.bossHpGhost - 180 * dt);
+      } else {
+        this.bossHpGhost = this.boss.hp;
+        this.bossHpGhostWait = 0;
+      }
+    }
+
+    if (this.banner) {
+      this.banner.t += dt;
+      if (this.banner.t >= this.banner.dur) this.banner = null;
+    }
+
+    for (i = this.floaters.length - 1; i >= 0; i--) {
+      var f = this.floaters[i];
+      f.t += dt;
+      f.y -= 26 * dt;
+      if (f.t > 1.1) this.floaters.splice(i, 1);
+    }
+    for (i = this.msgs.length - 1; i >= 0; i--) {
+      this.msgs[i].t += dt;
+      if (this.msgs[i].t > this.msgs[i].dur) this.msgs.splice(i, 1);
+    }
+
+    var lead = 78;
+    S.Camera.follow(p.x, p.y, dt, this.bounds(), Math.cos(p.aim) * lead, Math.sin(p.aim) * lead);
+    S.Camera.update(dt);
+    S.fx.update(dt);
+    S.Renderer.updateWeather(dt, this.biomeId);
+  },
+
+  updateEndingChoice: function (dt) {
+    this.endingChoiceT += dt;
+    S.fx.update(dt);
+    S.Renderer.updateWeather(dt, this.biomeId);
+
+    var inp = S.Input;
+    var mx = inp.mouse.x, my = inp.mouse.y;
+    var mouseMoved = Math.abs(mx - this.endingMouseX) > 0.5 || Math.abs(my - this.endingMouseY) > 0.5;
+    if (mouseMoved) {
+      this.endingMouseX = mx;
+      this.endingMouseY = my;
+    }
+    var cards = S.HUD.ENDING_CARDS;
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h) {
+        if (mouseMoved) this.endingChoiceIndex = i;
+        if (inp.mouse.leftHit && this.endingChoiceT > 0.15) {
+          this.endingChoiceIndex = i;
+          this.chooseEnding(c.id);
+          return;
+        }
+      }
+    }
+
+    if (inp.justPressed('Escape')) { this.state = 'play'; return; }
+    if (inp.justPressed('Digit1') || inp.justPressed('Numpad1')) { this.chooseEnding('link'); return; }
+    if (inp.justPressed('Digit2') || inp.justPressed('Numpad2')) { this.chooseEnding('extinguish'); return; }
+    if (inp.justPressed('KeyA') || inp.justPressed('ArrowLeft')) this.endingChoiceIndex = 0;
+    if (inp.justPressed('KeyD') || inp.justPressed('ArrowRight')) this.endingChoiceIndex = 1;
+    if (this.endingChoiceT > 0.22 && (inp.justPressed('Enter') || inp.justPressed('KeyE') || inp.justPressed('Space'))) {
+      this.chooseEnding(this.endingChoiceIndex === 0 ? 'link' : 'extinguish');
+    }
+  },
+
+  updateVictory: function (dt, muteHit) {
+    this.victoryT += dt;
+    this.emberT -= dt;
+    if (this.emberT <= 0) {
+      this.emberT = 0.055;
+      if (this.ending === 'link') {
+        S.fx.dot(
+          S.rand(0, S.W), S.H + 8, S.rand(-16, 16), S.rand(-78, -28),
+          S.rand(2.2, 4.8), S.rand(0.9, 2.4), 'rgba(255,168,72,0.68)', { drag: 0.15, grav: -10, add: true }
+        );
+      } else {
+        S.fx.dot(
+          S.rand(0, S.W), S.H + 8, S.rand(-10, 10), S.rand(-42, -16),
+          S.rand(2.6, 5.4), S.rand(0.8, 2.0), 'rgba(176,204,248,0.46)', { drag: 0.2, grav: -4, add: true }
+        );
+      }
+    }
+    S.fx.update(dt);
+    if (this.victoryT > 1.2 && !muteHit && (S.Input.anyPressed || S.Input.mouse.leftHit)) {
+      this.startRun(null, this.selectedClassId);
+    }
+  },
+
+  toTitle: function () {
+    this.state = 'title';
+    this.statusOpen = false;
+    this.player = null;
+    this.enemies = [];
+    this.boss = null;
+    this.projectiles = [];
+    this.hazards = [];
+    this.msgs = [];
+    this.floaters = [];
+    this.banner = null;
+    this.portals = [];
+    this.stairs = null;
+    this.endingAltar = null;
+    this.hitstop = 0;
+    this.clearHitstopBuf();
+    S.fx.clear();
+    S.World.unsealAll();
+    this.currentRoom = null;
+    this.sealedRoom = null;
+  },
+
+  ambient: function (dt) {
+    this.emberT -= dt;
+    if (this.emberT <= 0) {
+      this.emberT = 0.12;
+      S.fx.dot(
+        S.Camera.ox + S.rand(-40, S.W + 40),
+        S.Camera.oy + S.H + 8,
+        S.rand(-14, 14), S.rand(-60, -24),
+        S.rand(2.4, 5), S.rand(0.8, 2),
+        'rgba(255,150,70,0.5)', { drag: 0.2, grav: -10, add: true }
+      );
+    }
+  },
+
+  updateTitle: function (dt, muteHit) {
+    this.emberT -= dt;
+    if (this.emberT <= 0) {
+      this.emberT = 0.045;
+      S.fx.dot(S.rand(0, S.W), S.H + 8, S.rand(-16, 16), S.rand(-70, -26), S.rand(2.4, 5.5), S.rand(0.7, 2.2), 'rgba(255,150,70,0.58)', { drag: 0.15, grav: -8, add: true });
+    }
+    S.fx.update(dt);
+    if (!muteHit && (S.Input.anyPressed || S.Input.mouse.leftHit)) this.openClassSelect();
+  },
+
+  updateClassSelect: function (dt) {
+    this.classSelectT += dt;
+    this.emberT -= dt;
+    if (this.emberT <= 0) {
+      this.emberT = 0.06;
+      S.fx.dot(S.rand(0, S.W), S.H + 8, S.rand(-14, 14), S.rand(-64, -22), S.rand(2.0, 4.8), S.rand(0.7, 2.0), 'rgba(255,150,70,0.48)', { drag: 0.15, grav: -8, add: true });
+    }
+    S.fx.update(dt);
+
+    var order = (S.CLASSES && S.CLASSES.ORDER) || ['vagabond', 'hero', 'warrior', 'bandit'];
+    var inp = S.Input;
+    var mx = inp.mouse.x, my = inp.mouse.y;
+    var mouseMoved = Math.abs(mx - this.classMouseX) > 0.5 || Math.abs(my - this.classMouseY) > 0.5;
+    if (mouseMoved) {
+      this.classMouseX = mx;
+      this.classMouseY = my;
+    }
+
+    var backBtn = S.HUD && S.HUD.CLASS_BACK_BTN;
+    if (inp.mouse.leftHit && backBtn && mx >= backBtn.x && mx <= backBtn.x + backBtn.w && my >= backBtn.y && my <= backBtn.y + backBtn.h) {
+      S.Audio.ui();
+      this.toTitle();
+      return;
+    }
+
+    var prevIdx = this.classSelectIndex;
+    var cards = (S.HUD && S.HUD.CLASS_CARDS) || [];
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (mx >= c.x && mx <= c.x + c.w && my >= c.y && my <= c.y + c.h) {
+        if (mouseMoved && this.classSelectIndex !== i) {
+          this.classSelectIndex = i;
+          this.selectedClassId = order[i] || c.id;
+        }
+        if (inp.mouse.leftHit) {
+          if (prevIdx !== i) {
+            this.classSelectIndex = i;
+            this.selectedClassId = order[i] || c.id;
+            S.Audio.ui();
+            return;
+          }
+          if (this.classSelectT > 0.15) {
+            this.startRun(null, order[i] || c.id);
+            return;
+          }
+        }
+      }
+    }
+
+    var confirmBtn = S.HUD && S.HUD.CLASS_CONFIRM_BTN;
+    if (inp.mouse.leftHit && this.classSelectT > 0.15 && confirmBtn &&
+        mx >= confirmBtn.x && mx <= confirmBtn.x + confirmBtn.w && my >= confirmBtn.y && my <= confirmBtn.y + confirmBtn.h) {
+      this.startRun(null, order[this.classSelectIndex] || this.selectedClassId);
+      return;
+    }
+
+    if (inp.justPressed('Escape')) {
+      S.Audio.ui();
+      this.toTitle();
+      return;
+    }
+    if (inp.justPressed('KeyA') || inp.justPressed('ArrowLeft')) {
+      this.classSelectIndex = (this.classSelectIndex + order.length - 1) % order.length;
+      this.selectedClassId = order[this.classSelectIndex];
+      S.Audio.ui();
+    }
+    if (inp.justPressed('KeyD') || inp.justPressed('ArrowRight')) {
+      this.classSelectIndex = (this.classSelectIndex + 1) % order.length;
+      this.selectedClassId = order[this.classSelectIndex];
+      S.Audio.ui();
+    }
+    var digitKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4'];
+    var numKeys = ['Numpad1', 'Numpad2', 'Numpad3', 'Numpad4'];
+    for (var di = 0; di < order.length && di < 4; di++) {
+      if (inp.justPressed(digitKeys[di]) || inp.justPressed(numKeys[di])) {
+        this.classSelectIndex = di;
+        this.selectedClassId = order[di];
+        S.Audio.ui();
+      }
+    }
+    if (this.classSelectT > 0.15 && (inp.justPressed('Enter') || inp.justPressed('Space') || inp.justPressed('KeyE'))) {
+      this.startRun(null, order[this.classSelectIndex] || this.selectedClassId);
+    }
+  },
+
+  separate: function () {
+    var p = this.player;
+    var actors = [];
+    for (var i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dead) actors.push(this.enemies[i]);
+    if (this.boss && !this.boss.dead) actors.push(this.boss);
+
+    for (i = 0; i < actors.length; i++) {
+      for (var j = i + 1; j < actors.length; j++) {
+        var a = actors[i], b = actors[j];
+        var dx = b.x - a.x, dy = b.y - a.y;
+        var d = Math.sqrt(dx * dx + dy * dy) || 0.001;
+        var ov = a.r + b.r - d;
+        if (ov > 0) {
+          var nx = dx / d, ny = dy / d;
+          S.World.moveCircle(a, -nx * ov * 0.5, -ny * ov * 0.5);
+          S.World.moveCircle(b, nx * ov * 0.5, ny * ov * 0.5);
+        }
+      }
+    }
+
+    if (p && p.alive) {
+      for (i = 0; i < actors.length; i++) {
+        var e = actors[i];
+        var dx2 = e.x - p.x, dy2 = e.y - p.y;
+        var d2 = Math.sqrt(dx2 * dx2 + dy2 * dy2) || 0.001;
+        var ov2 = e.r + p.r - d2;
+        if (ov2 > 0) {
+          var nx2 = dx2 / d2, ny2 = dy2 / d2;
+          var heavy = e === this.boss ? 0.92 : 0.62;
+          S.World.moveCircle(p, -nx2 * ov2 * heavy, -ny2 * ov2 * heavy);
+          S.World.moveCircle(e, nx2 * ov2 * (1 - heavy), ny2 * ov2 * (1 - heavy));
+        }
+      }
+    }
+  },
+
+  playerHitArc: function (p, angle, range, arc, dmg, poiseDmg, hits) {
+    var targets = this.enemies.slice();
+    if (this.boss && !this.boss.dead) targets.push(this.boss);
+    for (var i = 0; i < targets.length; i++) {
+      var t = targets[i];
+      if (t.dead) continue;
+      if (hits.indexOf(t) >= 0) continue;
+      var d = S.dist(p.x, p.y, t.x, t.y);
+      if (d > range + t.r) continue;
+      var ang = Math.atan2(t.y - p.y, t.x - p.x);
+      var slack = Math.atan2(t.r, Math.max(24, d));
+      if (Math.abs(S.angDiff(ang, angle)) > arc / 2 + slack) continue;
+      hits.push(t);
+      var statusHook = p.getStatusProcHook ? p.getStatusProcHook(1) : null;
+      t.takeDamage(dmg, poiseDmg, p.x, p.y, { statusHook: statusHook });
+      this.hitstop = Math.max(this.hitstop, dmg >= 40 ? 0.07 : 0.035);
+      S.Camera.shake(dmg >= 40 ? 5 : 2.4, 0.16);
+      S.Audio.hit(dmg >= 40);
+      var ix = t.x - Math.cos(ang) * t.r * 0.7;
+      var iy = t.y - Math.sin(ang) * t.r * 0.7;
+      S.fx.burst(ix, iy, 8, 'rgba(255,238,205,0.95)', 280, 1.8, 0.35);
+    }
+  },
+
+  spawnProjectile: function (x, y, angle, speed, dmg, opts) {
+    this.projectiles.push(new S.Projectile(x, y, angle, speed, dmg, opts));
+  },
+
+  spawnHazard: function (x, y, r, delay, dmg) {
+    this.hazards.push(new S.Hazard(x, y, r, delay, dmg));
+  },
+
+  msg: function (text, style, dur) {
+    style = style || 'normal';
+    var d = dur || (style === 'area' || style === 'boss' ? 2.8 : 1.4);
+    this.msgs.push({ text: text, style: style, t: 0, dur: d });
+    if (this.msgs.length > 4) this.msgs.shift();
+  },
+
+  addFloater: function (x, y, text, color) {
+    this.floaters.push({ x: x, y: y, text: text, color: color, t: 0 });
+  },
+
+  formatTime: function (t) {
+    var m = Math.floor(t / 60);
+    var s = Math.floor(t % 60);
+    return m + ' 分 ' + (s < 10 ? '0' : '') + s + ' 秒';
+  },
+
+  /* ==================================================================
+   *  主绘制入口
+   * ================================================================== */
+  draw: function () {
+    var ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#05060a';
+    ctx.fillRect(0, 0, S.W, S.H);
+
+    if (this.state === 'title') {
+      S.HUD.drawTitle(ctx, this);
+      return;
+    }
+
+    if (this.state === 'class_select') {
+      S.HUD.drawClassSelect(ctx, this);
+      return;
+    }
+
+    if (!this.player) {
+      S.HUD.drawTitle(ctx, this);
+      return;
+    }
+
+    if (this.state === 'victory' && this.victoryT >= 1.1) {
+      S.HUD.drawOverlays(ctx, this);
+      return;
+    }
+
+    S.Renderer.drawWorld(ctx, this);
+    S.Renderer.drawLighting(ctx, this);
+    S.Renderer.drawScene(ctx, this);
+
+    if (this.player.alive && this.player.hp / this.player.hpMax < 0.32) {
+      var pulse = 0.5 + Math.sin(this.time * 4.5) * 0.5;
+      ctx.fillStyle = 'rgba(110,8,8,' + (0.08 + pulse * 0.1) + ')';
+      ctx.fillRect(0, 0, S.W, S.H);
+    }
+    if (this.hurtFlash > 0.01) {
+      ctx.fillStyle = 'rgba(120,6,6,' + this.hurtFlash * 0.22 + ')';
+      ctx.fillRect(0, 0, S.W, S.H);
+    }
+
+    if (this.state !== 'victory') {
+      S.HUD.drawHUD(ctx, this);
+    }
+    S.HUD.drawOverlays(ctx, this);
+  }
+};
+
+/* ---------------- 启动 ---------------- */
+S.boot = function () {
+  var canvas = document.getElementById('game');
+  if (!canvas) return;
+  if (typeof document !== 'undefined' && S.VERSION) {
+    document.title = '灰烬余火 · Ashes Remain ' + S.versionLabel();
+  }
+  S.Game.init(canvas);
+};
+
+if (!window.__SOULS_TEST__) {
+  if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', S.boot);
+  else S.boot();
+}

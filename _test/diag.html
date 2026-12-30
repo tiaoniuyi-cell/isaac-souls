@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>灰烬余火 · 渲染自检</title>
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  #game { display: block; width: 1280px; height: 720px; }
+  #diag { position: fixed; left: 0; top: 0; color: #0f0; font: 12px monospace; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<pre id="diag">pending</pre>
+<script>window.__SOULS_TEST__ = true;</script>
+<script src="../js/core.js"></script>
+<script src="../js/biomes.js"></script>
+<script src="../js/world.js"></script>
+<script src="../js/renderer.js"></script>
+<script src="../js/entities.js"></script>
+<script src="../js/hud.js"></script>
+<script src="../js/game.js"></script>
+<script>
+(function () {
+  var errors = [];
+  window.addEventListener('error', function (e) { errors.push(String(e.message)); });
+
+  var out = { errors: errors, checks: [], biomes: {} };
+  function rec(name, ok, detail) { out.checks.push({ name: name, ok: !!ok, detail: detail }); }
+
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+  var g = S.Game, W = S.World, B = S.Biomes;
+
+  function step(n) {
+    for (var i = 0; i < n; i++) {
+      g.update(1 / 60);
+      g.draw();
+      S.Input.endFrame();
+    }
+  }
+  function px(x, y) {
+    var d = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  }
+  function sum(c) { return c[0] + c[1] + c[2]; }
+  function toScreen(wx, wy) { return [wx - S.Camera.ox, wy - S.Camera.oy]; }
+
+  function sampleCenterLum() {
+    var cSum = 0, cN = 0;
+    for (var cy2 = 160; cy2 < 560; cy2 += 16) {
+      for (var cx2 = 280; cx2 < 1000; cx2 += 16) {
+        var cc = px(cx2, cy2);
+        cSum += 0.2126 * cc[0] + 0.7152 * cc[1] + 0.0722 * cc[2];
+        cN++;
+      }
+    }
+    return +(cSum / cN).toFixed(1);
+  }
+
+  try {
+    g.init(canvas);
+    g.startRun();
+
+    var p = g.player;
+    var startRoom = W.startRoom;
+
+    /* --- 1. 起始房间：地面 + 火把 + 小地图 --- */
+    p.x = startRoom.cx + 120;
+    p.y = startRoom.cy + 60;
+    g.currentRoom = startRoom;
+    g.banner = null;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(2);
+
+    var floorPx = px.apply(null, toScreen(p.x + 48, p.y));
+    rec('地面可见', sum(floorPx) > 40 && sum(floorPx) < 460, floorPx);
+
+    var torch = startRoom.torches[0];
+    p.x = torch.x + 90;
+    p.y = torch.y + 90;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(2);
+    var torchPx = px.apply(null, toScreen(torch.x, torch.y - 13));
+    rec('火把发光', torchPx[0] > 150 && torchPx[1] > 90, torchPx);
+    var torchFloor = px.apply(null, toScreen(torch.x + 60, torch.y + 40));
+    rec('火把附近有地面', sum(torchFloor) > 30, torchFloor);
+
+    /* 小地图当前房间色块 */
+    var minGx = 1e9, maxGx = -1e9, minGy = 1e9, maxGy = -1e9;
+    for (var i = 0; i < W.rooms.length; i++) {
+      var rr = W.rooms[i];
+      if (rr.gx < minGx) minGx = rr.gx;
+      if (rr.gx > maxGx) maxGx = rr.gx;
+      if (rr.gy < minGy) minGy = rr.gy;
+      if (rr.gy > maxGy) maxGy = rr.gy;
+    }
+    var mm = g.MINIMAP || { cell: 24, right: 32, top: 94 };
+    var cell = mm.cell;
+    var mw = (maxGx - minGx + 1) * cell;
+    var mox = S.W - mm.right - mw;
+    var moy = mm.top;
+    var mmPx = px(mox + (startRoom.gx - minGx) * cell + cell / 2, moy + (startRoom.gy - minGy) * cell + cell / 2);
+    rec('小地图当前房间', mmPx[0] > 120 && mmPx[2] < mmPx[0], mmPx);
+
+    /* 起始房间地板上的操作说明 */
+    p.x = startRoom.cx;
+    p.y = startRoom.cy + 120;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(2);
+    var gsc = toScreen(startRoom.cx, startRoom.cy - 150);
+    var bright = 0;
+    for (var gy2 = -80; gy2 <= 80; gy2 += 3) {
+      for (var gx2 = -160; gx2 <= 160; gx2 += 3) {
+        var gc = px(gsc[0] + gx2, gsc[1] + gy2);
+        if (gc[0] + gc[1] + gc[2] > 320) bright++;
+      }
+    }
+    rec('地板上的操作说明', bright > 40, bright);
+
+    /* 宝箱房云剑 */
+    var trI = W.treasureRoom;
+    var itI = W.item;
+    if (trI && itI && !itI.taken) {
+      p.x = itI.x + 70;
+      p.y = itI.y + 70;
+      g.currentRoom = trI;
+      S.Camera.snap(p.x, p.y, g.bounds());
+      step(2);
+      var itPx = px.apply(null, toScreen(itI.x, itI.y - 22));
+      rec('宝箱房云剑可见', itPx[0] + itPx[1] + itPx[2] > 320, itPx);
+    }
+
+    out.centerLum = sampleCenterLum();
+    var tRoom0 = performance.now();
+    step(60);
+    out.startFrameMs = +((performance.now() - tRoom0) / 60).toFixed(2);
+
+    /* 特殊房间门口提示牌 */
+    var signPick = null;
+    for (var ri = 0; ri < W.rooms.length && !signPick; ri++) {
+      var r0 = W.rooms[ri];
+      for (var dk = 0; dk < W.DIRS.length; dk++) {
+        var dd = W.DIRS[dk];
+        if (!r0.doors[dd.k]) continue;
+        var nb2 = W.grid[(r0.gx + dd.dx) + ',' + (r0.gy + dd.dy)];
+        if (nb2 && nb2.type !== 'normal' && nb2.type !== 'start') { signPick = { room: r0, dir: dd, nb: nb2 }; break; }
+      }
+    }
+    if (signPick) {
+      var sg = W.doorRect(signPick.room, signPick.dir.k);
+      var sxp = sg.x + sg.w / 2 - signPick.dir.dx * 78;
+      var syp = sg.y + sg.h / 2 - signPick.dir.dy * 78;
+      p.x = sxp + signPick.dir.dx * 150;
+      p.y = syp + signPick.dir.dy * 150;
+      p.state = 'idle'; p.vx = 0; p.vy = 0;
+      S.Camera.snap(p.x, p.y, g.bounds());
+      step(2);
+      var col = signPick.nb.type === 'treasure' ? [230, 199, 120] :
+        (signPick.nb.type === 'shop' ? [142, 209, 166] : [232, 131, 108]);
+      var hits = 0;
+      var sc = toScreen(sxp, syp);
+      for (var yy2 = -16; yy2 <= 16; yy2 += 2) {
+        for (var xx2 = -45; xx2 <= 45; xx2 += 2) {
+          var cc2 = px(sc[0] + xx2, sc[1] + yy2);
+          if (Math.abs(cc2[0] - col[0]) < 32 && Math.abs(cc2[1] - col[1]) < 32 && Math.abs(cc2[2] - col[2]) < 32) hits++;
+        }
+      }
+      rec('特殊房门牌可见', hits > 6, { hits: hits, type: signPick.nb.type });
+    }
+
+    /* 实心外墙与墙外深渊对比（确保选到真正临渊的外墙，而非两间未连通房间之间的隔墙） */
+    var extRoom = null, side = null;
+    for (var er = 0; er < W.rooms.length && !side; er++) {
+      var candR = W.rooms[er];
+      for (var s = 0; s < W.DIRS.length; s++) {
+        var d = W.DIRS[s];
+        if (!candR.doors[d.k] && !W.grid[W.key(candR.gx + d.dx, candR.gy + d.dy)]) {
+          extRoom = candR;
+          side = d;
+          break;
+        }
+      }
+    }
+    if (extRoom && side) {
+      var H = W.WALL / 2;
+      var wx = extRoom.cx, wy = extRoom.cy;
+      if (side.k === 'e') wx = extRoom.x1 - 110;
+      if (side.k === 'w') wx = extRoom.x0 + 110;
+      if (side.k === 'n') wy = extRoom.y0 + 110;
+      if (side.k === 's') wy = extRoom.y1 - 110;
+      p.x = wx; p.y = wy;
+      p.state = 'idle'; p.vx = 0; p.vy = 0;
+      g.currentRoom = extRoom;
+      S.Camera.snap(wx, wy, g.bounds());
+      step(2);
+
+      var bxp = (side.k === 'e' ? extRoom.x1 + H : (side.k === 'w' ? extRoom.x0 - H : extRoom.cx));
+      var byp = (side.k === 's' ? extRoom.y1 + H : (side.k === 'n' ? extRoom.y0 - H : extRoom.cy));
+      var wallPx = px.apply(null, toScreen(bxp, byp));
+      var offX = side.dx * (H + 90), offY = side.dy * (H + 90);
+      var voidPx = px.apply(null, toScreen(bxp + side.dx * H + offX, byp + side.dy * H + offY));
+      rec('墙体可见且亮于深渊', sum(wallPx) > sum(voidPx) + 20, { wall: wallPx, void: voidPx });
+      rec('墙外深渊压暗', sum(voidPx) < 90, voidPx);
+    }
+
+    /* Boss 房雾门与多传送门 */
+    g.startRun('anor_londo');
+    p = g.player;
+    var br = W.bossRoom;
+    p.x = br.cx; p.y = br.cy;
+    g.currentRoom = br;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(3);
+    var sealed = W.gates.length > 0 && g.bossActive;
+    rec('Boss 房雾门', sealed, W.gates.length);
+    if (sealed) {
+      var gate = W.gates[0];
+      var gx = gate.x + gate.w / 2, gy = gate.y + gate.h / 2;
+      p.x = gx + (gate.w > gate.h ? -90 : 0);
+      p.y = gy + (gate.w > gate.h ? 0 : -90);
+      p.invuln = 2;
+      S.Camera.snap(p.x, p.y, g.bounds());
+      step(2);
+      var gatePx = px.apply(null, toScreen(gx, gy));
+      rec('雾门可见', sum(gatePx) > 60, gatePx);
+    }
+
+    /* 亚诺尔隆德击败 Boss 后三门同开 */
+    g.boss.hp = 1;
+    g.boss.takeDamage(10, 10, p.x, p.y, {});
+    p.x = br.cx;
+    p.y = br.cy + 180;
+    p.invuln = 2;
+    g.currentRoom = br;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(3);
+    rec('亚诺尔隆德三传送门开启', g.portals.length === 3, g.portals.map(function (pt) { return pt.biomeId; }));
+
+    /* 全部 9 大地图逐一渲染亮度自检 */
+    var ids = B.ids();
+    var allBiomesOk = true;
+    for (var bi = 0; bi < ids.length; bi++) {
+      var id = ids[bi];
+      g.startRun(id);
+      g.banner = null;
+      g.player.x = W.startRoom.cx;
+      g.player.y = W.startRoom.cy + 80;
+      S.Camera.snap(g.player.x, g.player.y, g.bounds());
+      step(2);
+      var lum = sampleCenterLum();
+      out.biomes[id] = lum;
+      if (!(lum > 14 && lum < 210)) allBiomesOk = false;
+    }
+    rec('全部 9 大地图亮度可读', allBiomesOk, out.biomes);
+
+    /* 第 5 层初始火炉终局抉择与胜利画面 */
+    g.startRun('kiln');
+    p = g.player;
+    var kbr = W.bossRoom;
+    p.x = kbr.cx; p.y = kbr.cy;
+    g.currentRoom = kbr;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(3);
+    g.boss.hp = 1;
+    g.boss.takeDamage(10, 10, p.x, p.y, {});
+    step(3);
+    rec('初始火炉初火祭坛出现', !!g.endingAltar, !!g.endingAltar);
+    g.openEndingChoice();
+    step(20);
+    rec('传火/灭火抉择界面渲染正常', g.state === 'ending_choice', g.state);
+
+    /* 在 CSS 缩放画布上派发真实 DOM 鼠标点击测试结局卡片命中 */
+    canvas.style.width = '640px';
+    canvas.style.height = '360px';
+    var rectScaled = canvas.getBoundingClientRect();
+    var c1 = S.HUD.ENDING_CARDS[1];
+    var clickClientX = rectScaled.left + ((c1.x + c1.w / 2) / S.W) * rectScaled.width;
+    var clickClientY = rectScaled.top + ((c1.y + c1.h / 2) / S.H) * rectScaled.height;
+    canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: clickClientX, clientY: clickClientY, bubbles: true }));
+    canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: clickClientX, clientY: clickClientY, button: 0, bubbles: true }));
+    step(2);
+    canvas.style.width = '1280px';
+    canvas.style.height = '720px';
+    rec('缩放画布真实鼠标点击灭火卡片', g.state === 'victory' && g.ending === 'extinguish', { state: g.state, ending: g.ending });
+
+    g.chooseEnding('link');
+    step(30);
+    rec('通关结局界面渲染正常', g.state === 'victory' && g.ending === 'link', g.ending);
+
+    /* 帧耗时（预烘焙后单帧上限检查） */
+    g.startRun('lothric');
+    step(4);
+    var t0 = performance.now();
+    step(60);
+    out.frameMs = +((performance.now() - t0) / 60).toFixed(2);
+    rec('单帧耗时 < 16ms', out.frameMs < 16, out.frameMs);
+
+    /* 死亡直接结束本局并开始下一把 */
+    var oldStart = W.startRoom;
+    g.startRun();
+    p = g.player;
+    p.invuln = 0;
+    p.hp = 1;
+    p.takeDamage(50, p.x + 30, p.y, {});
+    rec('死亡进入结算', g.state === 'dead', g.state);
+    step(80);
+    S.Input.anyPressed = true;
+    step(1);
+    rec('按任意键开始下一把', g.state === 'play' && g.floor === 1 && W.startRoom !== oldStart,
+      { state: g.state, floor: g.floor, newMap: W.startRoom !== oldStart });
+
+    out.errors = errors;
+    out.failed = out.checks.filter(function (c) { return !c.ok; }).map(function (c) { return c.name; });
+  } catch (e) {
+    out.fatal = String(e && e.stack || e);
+  }
+
+  out.done = true;
+  document.getElementById('diag').textContent = JSON.stringify(out);
+  document.title = out.failed && out.failed.length ? 'DIAG_FAIL' : (out.fatal ? 'DIAG_FATAL' : 'DIAG_OK');
+})();
+</script>
+</body>
+</html>

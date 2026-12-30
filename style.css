@@ -1,0 +1,38 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #05060a;
+  color: #c8bfae;
+  font-family: "Palatino Linotype", "Book Antiqua", "Garamond", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "Songti SC", "FangSong", "STSong", serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse at 50% 40%, #0d1018 0%, #05060a 65%, #010204 100%);
+}
+
+#stage {
+  position: relative;
+  width: min(100vw, calc(100vh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  max-width: 1600px;
+  box-shadow: 0 0 80px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(120, 130, 150, 0.10);
+  background: #05060a;
+}
+
+#game {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  image-rendering: auto;
+}
