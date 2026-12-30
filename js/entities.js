@@ -63,7 +63,8 @@ S.Player = class Player {
     this.didSwing = false;
     this.didRiposte = false;
     this.rollDir = 0;
-    this.hurtDur = +Math.max(0.16, 0.36 - (stats.poise - 40) * 0.004).toFixed(3);
+    this.normalHurtDur = +Math.max(0.16, 0.36 - (stats.poise - 40) * 0.004).toFixed(3);
+    this.hurtDur = this.normalHurtDur;
     this.flash = 0;
     this.hurtFlash = 0;
     this.riposteTarget = null;
@@ -348,7 +349,11 @@ S.Player = class Player {
   updateHurt(dt) {
     this.vx *= Math.pow(0.01, dt);
     this.vy *= Math.pow(0.01, dt);
-    if (this.t >= this.hurtDur) { this.state = 'idle'; this.t = 0; }
+    if (this.t >= this.hurtDur) {
+      this.state = 'idle';
+      this.t = 0;
+      this.hurtDur = this.normalHurtDur;
+    }
   }
 
   takeDamage(dmg, sx, sy, opt) {
@@ -442,11 +447,8 @@ S.Player = class Player {
       return dmg;
     }
 
-    var normalHurtDur = this.stats
-      ? +Math.max(0.16, 0.36 - (this.stats.poise - 40) * 0.004).toFixed(3)
-      : 0.36;
     if (!blocked && this.state !== 'roll' && this.state !== 'riposte') {
-      if (!(this.state === 'hurt' && this.hurtDur > 0.5)) this.hurtDur = normalHurtDur;
+      if (!(this.state === 'hurt' && this.hurtDur > 0.5)) this.hurtDur = this.normalHurtDur;
       this.state = 'hurt';
       this.t = 0;
       this.vx = -Math.cos(from) * (130 + dmg * 2.2);

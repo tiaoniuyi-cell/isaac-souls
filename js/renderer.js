@@ -2521,15 +2521,18 @@ S.Renderer = {
           ctx.strokeStyle = 'rgba(255,96,52,' + (0.25 + k * 0.62) + ')';
           ctx.fillStyle = 'rgba(255,66,38,' + (0.05 + k * 0.16) + ')';
           ctx.lineWidth = 2.6;
+          var bDist = (b.stats && b.stats.attackDistance) || 168;
+          var bHalfArc = ((b.stats && b.stats.attackRange) || 2.6) * 0.5;
+          var bSlamR = Math.round(250 * (bDist / 168));
           if (a.name === 'combo') {
-            ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 170, -1.3, 1.3); ctx.closePath();
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, bDist + 2, -bHalfArc, bHalfArc); ctx.closePath();
             ctx.fill(); ctx.stroke();
           } else if (a.name === 'dash') {
             ctx.fillRect(20, -64, 520, 128);
             ctx.strokeRect(20, -64, 520, 128);
           } else if (a.name === 'slam') {
-            ctx.beginPath(); ctx.arc(0, 0, 250, 0, S.TAU); ctx.fill(); ctx.stroke();
-            ctx.beginPath(); ctx.arc(0, 0, 250 * k, 0, S.TAU); ctx.stroke();
+            ctx.beginPath(); ctx.arc(0, 0, bSlamR, 0, S.TAU); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(0, 0, bSlamR * k, 0, S.TAU); ctx.stroke();
           } else if (a.name === 'nova') {
             ctx.beginPath(); ctx.arc(0, 0, 96, 0, S.TAU); ctx.fill(); ctx.stroke();
           }

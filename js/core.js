@@ -670,7 +670,7 @@ S.ATTRIBUTES = {
       short: 'ARC',
       color: '#b68ce8',
       scales: ['statusBuildup', 'statusProcChance', 'staminaRegen', 'attackSpeed', 'riposteMul'],
-      desc: '提升状态积蓄、触发率、精力回复、攻速与处决倍率（状态效果钩子未激活）'
+      desc: '提升状态积蓄、触发率、精力回复、攻速与处决（钩子未激活）'
     }
   },
   get: function (id) {

@@ -503,7 +503,8 @@ S.Game = {
     if (this.state === 'dead') {
       this.deadT += dt;
       this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.4);
-      this.hpGhost = Math.max(0, this.hpGhost - 95 * dt);
+      var ghostDecay = Math.max(95, (this.player ? this.player.hpMax : 142) * 1.0);
+      this.hpGhost = Math.max(0, this.hpGhost - ghostDecay * dt);
       this.ambient(dt);
       S.fx.update(dt);
       S.Renderer.updateWeather(dt * 0.5, this.biomeId);
