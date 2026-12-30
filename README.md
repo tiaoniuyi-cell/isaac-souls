@@ -85,6 +85,7 @@ isaac-souls/
 ├─ README.md               玩法与架构说明
 ├─ CHANGELOG.md            版本更新日志与发版规范
 ├─ HANDOVER.md             开发交接文档（含 4 类内容接入示例）
+├─ TODO.md                 待更新清单与待拍板设计事项
 ├─ docs/
 │  └─ ARCHITECTURE_v0.4.md v0.4.0 底层框架接口契约
 ├─ js/
