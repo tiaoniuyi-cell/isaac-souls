@@ -154,6 +154,7 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
+  assert(S.VERSION === '0.3.1', '当前发布版本号为 0.3.1（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
   assert(S.versionLabel() === 'v' + S.VERSION, '版本显示标签正确（' + S.versionLabel() + '）');
@@ -795,7 +796,7 @@ try {
     '房间平均数量随层数递增（F1=' + avgByFloor[1].toFixed(1) + ', F3=' + avgByFloor[3].toFixed(1) + ', F5=' + avgByFloor[5].toFixed(1) + '）');
 
   console.log('【死亡直接结束本局】');
-  game.startRun();
+  game.startRun(null, 'warrior');
   const p3 = game.player;
   putPlayerIn(W.startRoom, 0, 0);
   game.souls = 123;
@@ -808,10 +809,34 @@ try {
   assert(game.state === 'dead', '生命归零后进入死亡状态');
   frame(80);
   assert(game.hurtFlash < 0.05 && game.hpGhost < 1, '死亡结算期间受击红闪与残影血条自然衰减');
+  S.Input.pressed['KeyM'] = true;
   S.Input.anyPressed = true;
   game.update(1 / 60);
   S.Input.endFrame();
-  assert(game.state === 'play' && game.floor === 1 && game.biomeId === 'lothric', '按键后直接从第 1 层洛斯里克高墙开始下一把');
+  assert(game.state === 'dead', '死亡结算界面按 M 静音不会误触重开');
+  S.Audio.setMuted(false);
+  S.Input.anyPressed = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'class_select', 'deadT > 1.2 后按键回到出身选择界面 class_select（而非直接开局）');
+  assert(game.selectedClassId === 'warrior' &&
+    game.classSelectIndex === S.CLASSES.ORDER.indexOf('warrior'),
+    '死亡重开进入 class_select 时默认高亮上一局出身（warrior）');
+  S.Input.pressed['Enter'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'class_select', 'classSelectT <= 0.15 时按 Enter 不误触开局');
+  frame(12);
+  S.Input.pressed['Digit2'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.selectedClassId === 'hero', '在重开后的 class_select 中可切换出身至勇者（hero）');
+  S.Input.pressed['Enter'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.state === 'play' && game.floor === 1 && game.biomeId === 'lothric',
+    '确认出身后从第 1 层洛斯里克高墙开始新一局');
+  assert(game.player && game.player.classId === 'hero', '新一局应用新选择的出身（hero）');
   assert(game.souls === 0 && game.kills === 0, '魂和击杀清零');
   assert(W.startRoom !== oldStartRoom, '下一把重新生成了地图');
   assert(game.player.hp === game.player.hpMax && game.player.st === game.player.stMax, '新一局满血满体力');

@@ -55,6 +55,9 @@ S.Game = {
   emberT: 0,
   lastTs: 0,
   running: false,
+  renderScaleX: 1,
+  renderScaleY: 1,
+  boundResize: null,
   MINIMAP: { cell: 24, right: 32, top: 94, pad: 10 },
 
   bounds: function () {
@@ -71,15 +74,40 @@ S.Game = {
     this.route = [this.biomeId];
     S.World.init(1, this.biomeId);
     S.Renderer.init();
+    this.syncCanvasSize();
+
+    var self = this;
+    if (typeof window !== 'undefined' && window.addEventListener && !this.boundResize) {
+      this.boundResize = function () { self.syncCanvasSize(); };
+      window.addEventListener('resize', this.boundResize);
+    }
 
     S.Camera.snap(S.World.playerStart.x, S.World.playerStart.y, this.bounds());
     this.clearHitstopBuf();
     this.state = 'title';
 
-    var self = this;
     this.boundLoop = function (ts) { self.loop(ts); };
     this.running = true;
     requestAnimationFrame(this.boundLoop);
+  },
+
+  syncCanvasSize: function () {
+    if (!this.canvas) return;
+    var rect = this.canvas.getBoundingClientRect ? this.canvas.getBoundingClientRect() : null;
+    var cssW = (rect && rect.width > 0) ? rect.width : S.W;
+    var cssH = (rect && rect.height > 0) ? rect.height : S.H;
+    var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? S.clamp(window.devicePixelRatio, 1, 3) : 1;
+    var targetW = Math.max(1, Math.round(cssW * dpr));
+    var targetH = Math.max(1, Math.round(cssH * dpr));
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+    this.renderScaleX = targetW / S.W;
+    this.renderScaleY = targetH / S.H;
+    if (S.Renderer && S.Renderer.setRenderScale) {
+      S.Renderer.setRenderScale(Math.max(this.renderScaleX, this.renderScaleY));
+    }
   },
 
   loop: function (ts) {
@@ -106,7 +134,14 @@ S.Game = {
     this.classMouseX = S.Input.mouse.x;
     this.classMouseY = S.Input.mouse.y;
     this.statusOpen = false;
+    this.hurtFlash = 0;
+    this.hitstop = 0;
+    this.banner = null;
+    this.msgs = [];
+    this.floaters = [];
     this.clearHitstopBuf();
+    S.fx.clear();
+    S.World.unsealAll();
     this.state = 'class_select';
     S.Audio.ui();
   },
@@ -509,7 +544,7 @@ S.Game = {
       S.fx.update(dt);
       S.Renderer.updateWeather(dt * 0.5, this.biomeId);
       S.Camera.update(dt);
-      if (this.deadT > 1.2 && !muteHit && (S.Input.anyPressed || S.Input.mouse.leftHit)) this.startRun(null, this.selectedClassId);
+      if (this.deadT > 1.2 && !muteHit && (S.Input.anyPressed || S.Input.mouse.leftHit)) this.openClassSelect();
       return;
     }
 
@@ -951,7 +986,10 @@ S.Game = {
    * ================================================================== */
   draw: function () {
     var ctx = this.ctx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.syncCanvasSize();
+    ctx.setTransform(this.renderScaleX, 0, 0, this.renderScaleY, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#05060a';

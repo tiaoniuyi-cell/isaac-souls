@@ -40,7 +40,9 @@
     }
   }
   function px(x, y) {
-    var d = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+    var sx = Math.max(0, Math.min(canvas.width - 1, Math.round(x * (canvas.width / S.W))));
+    var sy = Math.max(0, Math.min(canvas.height - 1, Math.round(y * (canvas.height / S.H))));
+    var d = ctx.getImageData(sx, sy, 1, 1).data;
     return [d[0], d[1], d[2]];
   }
   function sum(c) { return c[0] + c[1] + c[2]; }
@@ -61,6 +63,13 @@
   try {
     g.init(canvas);
     g.startRun();
+
+    var rectInit = canvas.getBoundingClientRect();
+    var expectedDpr = S.clamp(window.devicePixelRatio || 1, 1, 3);
+    rec('DPR 后备缓冲区分辨率匹配',
+      canvas.width === Math.round(rectInit.width * expectedDpr) &&
+      canvas.height === Math.round(rectInit.height * expectedDpr),
+      { cw: canvas.width, ch: canvas.height, rw: rectInit.width, rh: rectInit.height, dpr: expectedDpr });
 
     var p = g.player;
     var startRoom = W.startRoom;
@@ -296,9 +305,9 @@
     out.frameMs = +((performance.now() - t0) / 60).toFixed(2);
     rec('单帧耗时 < 16ms', out.frameMs < 16, out.frameMs);
 
-    /* 死亡直接结束本局并开始下一把 */
-    var oldStart = W.startRoom;
+    /* 死亡后进入出身选择再开始下一把 */
     g.startRun();
+    var oldStart = W.startRoom;
     p = g.player;
     p.invuln = 0;
     p.hp = 1;
@@ -307,7 +316,11 @@
     step(80);
     S.Input.anyPressed = true;
     step(1);
-    rec('按任意键开始下一把', g.state === 'play' && g.floor === 1 && W.startRoom !== oldStart,
+    rec('死亡后按任意键进入出身选择', g.state === 'class_select', g.state);
+    step(12);
+    S.Input.pressed['Enter'] = true;
+    step(1);
+    rec('确认出身后开始下一把', g.state === 'play' && g.floor === 1 && W.startRoom !== oldStart,
       { state: g.state, floor: g.floor, newMap: W.startRoom !== oldStart });
 
     out.errors = errors;

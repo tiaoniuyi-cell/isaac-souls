@@ -498,7 +498,7 @@ S.HUD = {
       ctx.fillText('巡礼路线：' + this.routeText(game), S.W / 2, 444);
       ctx.font = '18px ' + S.SERIF;
       ctx.fillStyle = 'rgba(232,214,178,0.92)';
-      ctx.fillText('按任意键，开始下一把', S.W / 2, 492);
+      ctx.fillText('按任意键或点击，重新选择出身', S.W / 2, 492);
       ctx.restore();
       ctx.textAlign = 'left';
       return;

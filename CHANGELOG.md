@@ -25,6 +25,23 @@
 
 ---
 
+## [v0.3.1] - 2026-12-30
+
+### 修复
+- **死亡后重开返回出身选择界面（`js/game.js`、`js/hud.js`）**：
+  - 修复局内死亡结算（`state === 'dead'`）后按任意键或点击直接以旧出身调用 `startRun(null, this.selectedClassId)` 开始新局、绕过出身选择的问题；现改由 `S.Game.update` 调用 `this.openClassSelect()` 返回 `class_select` 界面（保留上一局所选 `selectedClassId` 作为默认高亮卡片，并触发 `0.15s` 防误触保护）。
+  - 在 `S.Game.openClassSelect()` 中补充残留状态清理（重置 `statusOpen`、`hurtFlash`、`hitstop`、`banner`/`msgs`/`floaters`、清空 `hitstopBuf` 与 `S.fx` 粒子并调用 `S.World.unsealAll()`），避免死亡画面残余特效带入出身选择界面。
+  - 更新 `S.HUD.drawOverlays` 死亡界面底部提示文案为 `'按任意键或点击，重新选择出身'`。
+- **全界面与地牢地板原生高分清晰度渲染（`js/game.js`、`js/renderer.js`）**：
+  - 修复固定 `1280×720` 画布后备缓冲区在大尺寸视口与高 `devicePixelRatio` 屏幕上被双线性拉伸模糊的问题：在 `S.Game` 新增 `syncCanvasSize()` 与 `renderScaleX` / `renderScaleY`，按画布实际 CSS 尺寸与 `clamp(devicePixelRatio, 1, 3)` 动态同步 `canvas.width` / `canvas.height`，在 `draw()` 中设置逻辑 `1280×720` 到物理像素的 `ctx.setTransform(renderScaleX, 0, 0, renderScaleY, 0, 0)`（并启用 `imageSmoothingQuality = 'high'`），兼顾标题页、出身选择、主玩法、HUD 锐利度与鼠标逻辑坐标一致性。
+  - 在 `S.Renderer` 新增 `cacheScale` 与 `setRenderScale(scale)`（上限 `2.5×`），使离屏预烘焙房间地面纹理与起始房地板操作指引（`getRoomCanvas` / `drawWorld`）随渲染倍率高清重烘并按逻辑尺寸贴回主画布。
+
+### 测试与文档
+- 同步更新 `_test/smoke.cjs` 与 `_test/diag.html`：校验死亡后先返回 `class_select` 再确认开局的完整流转；修复 `_test/diag.html` 的 `px(x, y)` 像素采样在 HiDPI 物理画布下的坐标换算，并新增 DPR 后备缓冲区尺寸自检。
+- 同步更新 `S.VERSION`（`0.3.1`）、`CHANGELOG.md` 与 `HANDOVER.md`。
+
+---
+
 ## [v0.3.0] - 2026-12-30
 
 ### 新增

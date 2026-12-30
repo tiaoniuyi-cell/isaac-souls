@@ -14,8 +14,17 @@ S.Renderer = {
   torchHaloSprites: Object.create(null),
   roomCache: Object.create(null),
   cacheGenId: -1,
+  cacheScale: 1,
   weather: [],
   stars: null,
+
+  setRenderScale: function (scale) {
+    var next = S.clamp(scale || 1, 1, 2.5);
+    if (Math.abs(next - this.cacheScale) > 0.01) {
+      this.cacheScale = next;
+      this.roomCache = Object.create(null);
+    }
+  },
 
   init: function () {
     var lw = Math.round(S.W * this.lightScale);
@@ -398,10 +407,12 @@ S.Renderer = {
     var key = biome.id + ':' + room.gx + ',' + room.gy;
     if (this.roomCache[key]) return this.roomCache[key];
 
+    var bs = this.cacheScale || 1;
     var c = document.createElement('canvas');
-    c.width = room.w;
-    c.height = room.h;
+    c.width = Math.round(room.w * bs);
+    c.height = Math.round(room.h * bs);
     var g = c.getContext('2d');
+    g.setTransform(bs, 0, 0, bs, 0, 0);
     this.bakeRoom(g, room, biome);
     this.roomCache[key] = c;
     return c;
@@ -1055,7 +1066,7 @@ S.Renderer = {
       r = S.World.rooms[i];
       if (r.x1 < camX0 - m || r.x0 > camX1 + m || r.y1 < camY0 - m || r.y0 > camY1 + m) continue;
       var rc = this.getRoomCanvas(r, biome);
-      ctx.drawImage(rc, r.x0, r.y0);
+      ctx.drawImage(rc, r.x0, r.y0, r.w, r.h);
       this.drawDoorThresholds(ctx, r, biome);
     }
 
