@@ -220,6 +220,33 @@ S.HUD = {
       ctx.fillText('云剑 · 出刀格挡来袭', csX + 11, csY + 5);
     }
 
+    /* 末影剑 / 库仑定律状态提示（与云剑提示错行，避免重叠） */
+    var hintX = sb.x + sb.w + 14;
+    var hintY = sb.y + sb.h / 2;
+    var hasEnder = !!(game && game.run && game.run.equippedWeapon === 'ender_sword');
+    if (hasEnder) {
+      var esLabel;
+      if (game.player && game.player.swordOut) {
+        if (game.player.classId === 'bandit') {
+          esLabel = '末影剑离手 · 左键小刀 · 移速提升';
+        } else {
+          esLabel = game.player.blinkCd > 0
+            ? '末影剑离手 · 瞬移冷却 ' + game.player.blinkCd.toFixed(1) + 's · 走近拾回'
+            : '末影剑离手 · 右键瞬移 / 走近拾回';
+        }
+      } else {
+        esLabel = '末影剑 · 右键蓄力投剑';
+      }
+      ctx.font = '600 13px ' + S.UI_FONT;
+      ctx.fillStyle = 'rgba(198,162,255,0.90)';
+      ctx.fillText(esLabel, hintX, hintY + 20);
+    }
+    if (game && game.run && typeof game.run.hasItem === 'function' && game.run.hasItem('coulomb_law')) {
+      ctx.font = '600 13px ' + S.UI_FONT;
+      ctx.fillStyle = 'rgba(150,205,255,0.90)';
+      ctx.fillText('库仑定律 · 命中链电（至多 3 目标）', hintX, hintY + (hasEnder ? 40 : 20));
+    }
+
     /* 主动道具槽位（仅在持有主动道具时于左上角展示 [Q] 槽位，未持有时保持与 v0.3.3 一致） */
     if (game.run && game.run.active && game.run.active.id) {
       var act = game.run.active;

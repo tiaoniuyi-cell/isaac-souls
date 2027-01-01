@@ -35,6 +35,9 @@ S.Game = {
   bossDefeated: false,
   currentRoom: null,
   sealedRoom: null,
+  elecFieldId: 0,
+  coulombField: null,
+  elecArcs: [],
   biomeId: 'lothric',
   isSecret: false,
   portals: [],
@@ -303,6 +306,11 @@ S.Game = {
       if (p0.recalcStats) p0.recalcStats();
       p0.st = p0.stMax;
       p0.hp = Math.min(p0.hp, p0.hpMax);
+      /* 换层时清掉末影剑的蓄力 / 掷剑状态，避免沿用上一层的剑坐标 */
+      p0.swordOut = false;
+      p0.chargeDist = 0;
+      p0.blinkCd = 0;
+      p0.swordPickT = 0;
     }
 
     this.enemies = [];
@@ -322,6 +330,8 @@ S.Game = {
     this.stairs = null;
     this.endingAltar = null;
     this.stairT = 0;
+    this.coulombField = null;
+    this.elecArcs = [];
     this.currentRoom = S.World.startRoom;
     this.sealedRoom = null;
     this.bossActive = false;
@@ -408,6 +418,115 @@ S.Game = {
     if (room.type === 'treasure') this.msg(room.name || '宝箱房', 'area', 2.2);
     else if (room.type === 'shop') this.msg(room.name || '商店', 'area', 2.2);
     else if (room.type === 'boss' && !this.bossDefeated) this.msg(room.name || '王座厅', 'area', 2.2);
+  },
+
+  /* 库仑定律：电弧特效队列 */
+  addElecArc: function (x1, y1, x2, y2) {
+    this.elecArcs.push({
+      x1: x1, y1: y1, x2: x2, y2: y2,
+      t: 0,
+      bend: (Math.random() * 2 - 1) * 14
+    });
+    if (this.elecArcs.length > 24) this.elecArcs.shift();
+  },
+
+  /* 库仑定律：电荷计时 / 同号相斥异号相吸 / 末影剑电场 */
+  updateCoulomb: function (dt) {
+    var i, e;
+    for (i = this.elecArcs.length - 1; i >= 0; i--) {
+      this.elecArcs[i].t += dt;
+      if (this.elecArcs[i].t > 0.22) this.elecArcs.splice(i, 1);
+    }
+
+    var p = this.player;
+    var run = this.run;
+    var hasCou = !!(run && typeof run.hasItem === 'function' && run.hasItem('coulomb_law'));
+    if (!hasCou || !p || p.dead) {
+      this.coulombField = null;
+      return;
+    }
+
+    /* 1. 电荷计时衰减 */
+    var charged = [];
+    for (i = 0; i < this.enemies.length; i++) {
+      e = this.enemies[i];
+      if (e.dead || !e.charge) continue;
+      e.chargeT -= dt;
+      if (e.chargeT <= 0) { e.charge = 0; e.chargeT = 0; continue; }
+      charged.push(e);
+    }
+    if (this.boss && !this.boss.dead && this.boss.charge) {
+      this.boss.chargeT -= dt;
+      if (this.boss.chargeT <= 0) { this.boss.charge = 0; this.boss.chargeT = 0; }
+      else charged.push(this.boss);
+    }
+
+    /* 2. 同号互斥 / 异号相吸（同房间、220 范围内） */
+    for (i = 0; i < charged.length; i++) {
+      for (var j = i + 1; j < charged.length; j++) {
+        var a = charged[i];
+        var b = charged[j];
+        if (a.room && b.room && a.room !== b.room) continue;
+        var dx = b.x - a.x;
+        var dy = b.y - a.y;
+        var d2 = dx * dx + dy * dy;
+        if (d2 < 1 || d2 > 220 * 220) continue;
+        var d = Math.sqrt(d2);
+        var same = a.charge === b.charge;
+        var dir = same ? -1 : 1;
+        var force = (same ? 140 : 120) * dt;
+        var nx = dx / d;
+        var ny = dy / d;
+        var wa = (a === this.boss) ? 0.5 : 1;
+        var wb = (b === this.boss) ? 0.5 : 1;
+        S.World.moveCircle(a, nx * dir * force * wa, ny * dir * force * wa);
+        S.World.moveCircle(b, -nx * dir * force * wb, -ny * dir * force * wb);
+        if (Math.random() < dt * 6 && S.fx) {
+          S.fx.dot((a.x + b.x) / 2, (a.y + b.y) / 2, S.rand(-20, 20), S.rand(-30, -5), 0.3, 1.6,
+            same ? 'rgba(255,130,100,0.7)' : 'rgba(130,185,255,0.7)', { drag: 2 });
+        }
+      }
+    }
+
+    /* 3. 末影剑掷出后的圆形电场 */
+    if (!p.swordOut) {
+      this.coulombField = null;
+      return;
+    }
+    var sx = p.swordX;
+    var sy = p.swordY;
+    var swordRoom = (S.World && S.World.roomAt) ? S.World.roomAt(sx, sy) : null;
+    if (!this.coulombField || this.coulombField.id !== this.elecFieldId) {
+      this.coulombField = { id: this.elecFieldId, x: sx, y: sy, room: swordRoom, r: 220, t: 0 };
+    }
+    var f = this.coulombField;
+    f.x = sx;
+    f.y = sy;
+    f.room = swordRoom;
+    f.t += dt;
+    if (f.t < 0.5) return;
+    f.t -= 0.5;
+
+    var targets = [];
+    for (i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dead) targets.push(this.enemies[i]);
+    if (this.boss && !this.boss.dead && this.boss.active) targets.push(this.boss);
+    for (i = 0; i < targets.length; i++) {
+      e = targets[i];
+      if (f.room && e.room && e.room !== f.room) continue;
+      var dd = S.dist(f.x, f.y, e.x, e.y);
+      if (dd > f.r) continue;
+      var fdmg = (e === this.boss) ? 6 : 8;
+      e.takeDamage(fdmg, 3, f.x, f.y, { electric: true });
+      this.addElecArc(f.x, f.y, e.x, e.y);
+      if (e.charge && e.elecStunField !== this.elecFieldId) {
+        e.elecStunField = this.elecFieldId;
+        var k = 1 - Math.min(1, dd / f.r);
+        var stun = 0.5 + 1.1 * k;
+        if (e === this.boss) stun *= 0.6;
+        e.paralyzeT = Math.max(e.paralyzeT || 0, stun);
+        if (S.fx) S.fx.ring(e.x, e.y, 8, 120, 0.3, 'rgba(150,200,255,0.75)', 2);
+      }
+    }
   },
 
   addSouls: function (amount, source) {
@@ -934,6 +1053,12 @@ S.Game = {
       var room = S.World.roomAt(p.x, p.y);
       if (room && room !== this.currentRoom) {
         this.currentRoom = room;
+        /* 末影剑留在“到不了”的房间时自动回手；已清理房间之间保留地上的剑，允许跨房瞬移 */
+        if (p.swordOut && p.recallSword) {
+          var swordRoom = S.World.roomAt(p.swordX, p.swordY);
+          var reachable = !!(swordRoom && p.roomsConnected && p.roomsConnected(room, swordRoom));
+          if (!reachable) p.recallSword();
+        }
         var firstVisit = !room.visited;
         if (firstVisit) { room.visited = true; this.enterRoom(room); }
         if (S.Events) {
@@ -984,6 +1109,8 @@ S.Game = {
     var i;
     for (i = 0; i < this.enemies.length; i++) this.enemies[i].update(dt, this);
     if (this.boss) this.boss.update(dt, this);
+
+    this.updateCoulomb(dt);
 
     for (i = this.projectiles.length - 1; i >= 0; i--) {
       this.projectiles[i].update(dt, this);

@@ -106,6 +106,23 @@ S.ConsumableConfig = {
     throw new Error('内容注册失败 [' + id + ']：scaling.' + attrName + ' 等级非法');
   }
 
+  /* 在房间内部随机找一个可以站人的落点（离旧位置和玩家都留一段距离） */
+  function randomRoomSpot(room, avoidX, avoidY, avoidX2, avoidY2, radius) {
+    if (!room) return null;
+    var pad = 60;
+    var w = Math.max(1, room.w - pad * 2);
+    var h = Math.max(1, room.h - pad * 2);
+    for (var i = 0; i < 24; i++) {
+      var x = room.x0 + pad + Math.random() * w;
+      var y = room.y0 + pad + Math.random() * h;
+      if (S.World && S.World.circleHitsWall && S.World.circleHitsWall(x, y, radius)) continue;
+      if (S.dist(x, y, avoidX, avoidY) < 90) continue;
+      if (avoidX2 !== undefined && S.dist(x, y, avoidX2, avoidY2) < 100) continue;
+      return { x: x, y: y };
+    }
+    return null;
+  }
+
   function cloneEntry(entry) {
     var copy = {
       id: entry.id,
@@ -460,15 +477,42 @@ S.ConsumableConfig = {
         var g = payload.game || S.Game;
         var foe = opt.source;
         var combatRng = (S.RNG && S.RNG.stream) ? S.RNG.stream('combat') : null;
-        var ka = (combatRng && typeof combatRng.range === 'function')
-          ? combatRng.range(0, S.TAU)
-          : Math.random() * S.TAU;
-        var kp = (g && foe === g.boss) ? 320 : 480;
+        var hasEnder = !!(g && g.run && typeof g.run.hasItem === 'function' && g.run.hasItem('ender_sword'));
+        var teleported = false;
 
-        foe.vx = Math.cos(ka) * kp;
-        foe.vy = Math.sin(ka) * kp;
-        foe.knockT = 0.45;
-        if (foe.act !== undefined) foe.act = null;
+        /* 云剑 + 末影剑联动：把被格挡的敌人随机传送到同一房间的其他地方 */
+        if (hasEnder) {
+          var room = foe.room || (S.World && S.World.roomAt ? S.World.roomAt(foe.x, foe.y) : null);
+          var spot = room ? randomRoomSpot(room, foe.x, foe.y, player.x, player.y, foe.r || 16) : null;
+          if (spot) {
+            var ox = foe.x, oy = foe.y;
+            foe.x = spot.x;
+            foe.y = spot.y;
+            foe.vx = 0;
+            foe.vy = 0;
+            foe.knockT = 0.45;
+            if (foe.act !== undefined) foe.act = null;
+            if (S.World && S.World.eject) S.World.eject(foe);
+            teleported = true;
+            if (S.fx) {
+              S.fx.burst(ox, oy, 20, 'rgba(170,130,255,0.9)', 300, 2.2, 0.55);
+              S.fx.ring(ox, oy, 10, 200, 0.35, 'rgba(160,120,240,0.65)', 3);
+              S.fx.burst(foe.x, foe.y, 22, 'rgba(196,160,255,0.95)', 320, 2.2, 0.6);
+              S.fx.ring(foe.x, foe.y, 12, 220, 0.4, 'rgba(210,180,255,0.8)', 3);
+            }
+          }
+        }
+
+        if (!teleported) {
+          var ka = (combatRng && typeof combatRng.range === 'function')
+            ? combatRng.range(0, S.TAU)
+            : Math.random() * S.TAU;
+          var kp = (g && foe === g.boss) ? 320 : 480;
+          foe.vx = Math.cos(ka) * kp;
+          foe.vy = Math.sin(ka) * kp;
+          foe.knockT = 0.45;
+          if (foe.act !== undefined) foe.act = null;
+        }
         player.invuln = Math.max(player.invuln || 0, 0.3);
 
         if (S.Audio && S.Audio.parry) S.Audio.parry();
@@ -488,7 +532,23 @@ S.ConsumableConfig = {
         if (g) {
           g.hitstop = Math.max(g.hitstop || 0, 0.1);
           if (g.addFloater) {
-            g.addFloater(player.x, player.y - 30, '云剑 · 格挡', 'rgba(180,230,255,0.95)');
+            if (teleported) {
+              g.addFloater(foe.x, foe.y - 30, '云剑 · 末影转移', 'rgba(190,160,255,0.95)');
+            } else {
+              g.addFloater(player.x, player.y - 30, '云剑 · 格挡', 'rgba(180,230,255,0.95)');
+            }
+          }
+        }
+
+        /* 云剑 + 库仑定律联动：格挡成功给被格挡的敌人挂一个随机电荷（格挡不算造成伤害） */
+        if (g && g.run && typeof g.run.hasItem === 'function' && g.run.hasItem('coulomb_law') && foe && !foe.dead) {
+          foe.charge = (Math.random() < 0.5) ? 1 : -1;
+          foe.chargeT = 10;
+          foe.elecStunField = 0;
+          if (g.addElecArc) g.addElecArc(player.x, player.y, foe.x, foe.y);
+          if (g.addFloater) {
+            g.addFloater(foe.x, foe.y - 40, foe.charge > 0 ? '电荷 +' : '电荷 −',
+              foe.charge > 0 ? 'rgba(255,140,110,0.95)' : 'rgba(140,190,255,0.95)');
           }
         }
         payload.prevented = true;
@@ -496,7 +556,108 @@ S.ConsumableConfig = {
     }
   });
 
-  /* 3. 调试用主动道具：用于验证房间充能、施放与 activeUse 事件链路 */
+  /* 3. 末影剑：右键重击改为蓄力掷剑 / 瞬移的武器
+   *    - 与云剑同属 treasure 池，宝箱房每层只抽 1 件道具；
+   *    - 具体蓄力、掷剑、瞬移逻辑由 S.Player 在 entities.js 中按 weaponType/装备 id 实现。 */
+  S.Content.register({
+    id: 'ender_sword',
+    kind: 'weapon',
+    name: { zh: '末影剑', en: 'ENDER SWORD' },
+    desc: { zh: '按住右键蓄力，光圈沿朝向推进；松手掷剑，再按右键瞬移到剑旁。' },
+    tags: ['relic'],
+    pools: ['treasure'],
+    weight: 1,
+    icon: 'ender_sword',
+    weaponType: 'ender_sword',
+    moveset: {
+      light: { windup: 0.10, active: 0.10, recover: 0.16, range: 100, arc: 2.0, dmg: 24, poise: 20, stam: 14, step: 2.0 },
+      heavy: { windup: 0.34, active: 0.13, recover: 0.40, range: 126, arc: 1.55, dmg: 50, poise: 50, stam: 30, step: 3.0 }
+    },
+    scaling: { strength: 'C', dexterity: 'C', arcane: null }
+  });
+
+  /* 4. 库仑定律：命中附带电击，并沿附近敌人链式传导（最多 3 个敌人） */
+  S.Content.register({
+    id: 'coulomb_law',
+    kind: 'passive',
+    name: { zh: '库仑定律', en: 'COULOMB LAW' },
+    desc: { zh: '造成伤害时附带电击，可沿附近至多 3 个敌人链式传导；与云剑、末影剑有联动。' },
+    tags: ['relic'],
+    pools: ['treasure'],
+    weight: 1,
+    icon: 'coulomb_law',
+    stackable: false,
+    maxStack: 1,
+    modifiers: [],
+    hooks: {
+      enemyHit: function (payload) {
+        if (!payload || payload.electric) return;
+        var run = payload.run || (S.Game && S.Game.run);
+        if (!run || typeof run.hasItem !== 'function' || !run.hasItem('coulomb_law')) return;
+        var g = payload.game || S.Game;
+        var player = payload.player || (g && g.player);
+        var first = payload.enemy;
+        if (!first || first.dead) return;
+
+        var now = (g && g.time) || 0;
+        if (first.coulombCd && now - first.coulombCd < 0.35) return;
+        first.coulombCd = now;
+
+        var power = (player && player.stats && player.stats.attackPower) ? player.stats.attackPower : 1;
+        var room = first.room || (S.World && S.World.roomAt ? S.World.roomAt(first.x, first.y) : null);
+        var hit = [first];
+        var fromX = first.x, fromY = first.y;
+        var dmg = Math.round(10 * power);
+
+        /* 第一段的电击伤害 */
+        first.takeDamage(dmg, 4, fromX, fromY, { electric: true });
+        if (S.fx) {
+          S.fx.burst(first.x, first.y, 12, 'rgba(170,220,255,0.9)', 260, 2, 0.45);
+        }
+        /* 链式传导：最多再跳 2 个敌人（总共 3 个） */
+        for (var hop = 0; hop < 2; hop++) {
+          dmg = Math.round(dmg * 0.7);
+          var list = [];
+          var i;
+          if (g) {
+            for (i = 0; i < g.enemies.length; i++) if (!g.enemies[i].dead) list.push(g.enemies[i]);
+            if (g.boss && !g.boss.dead && g.boss.active) list.push(g.boss);
+          }
+          var next = null;
+          var best = 1e9;
+          for (i = 0; i < list.length; i++) {
+            var e = list[i];
+            if (hit.indexOf(e) >= 0) continue;
+            if (room && e.room && e.room !== room) continue;
+            var d = S.dist(fromX, fromY, e.x, e.y);
+            if (d > 180 || d >= best) continue;
+            /* 不穿墙 */
+            var blocked = false;
+            if (S.World && S.World.pointInWall) {
+              for (var s = 1; s < 6; s++) {
+                var px = fromX + (e.x - fromX) * s / 6;
+                var py = fromY + (e.y - fromY) * s / 6;
+                if (S.World.pointInWall(px, py, 0)) { blocked = true; break; }
+              }
+            }
+            if (blocked) continue;
+            best = d;
+            next = e;
+          }
+          if (!next) break;
+          var ndmg = (next === g.boss) ? Math.round(dmg * 0.75) : dmg;
+          next.takeDamage(ndmg, 4, fromX, fromY, { electric: true });
+          if (g && g.addElecArc) g.addElecArc(fromX, fromY, next.x, next.y);
+          if (S.fx) S.fx.burst(next.x, next.y, 10, 'rgba(150,205,255,0.9)', 220, 1.8, 0.4);
+          hit.push(next);
+          fromX = next.x;
+          fromY = next.y;
+        }
+      }
+    }
+  });
+
+  /* 5. 调试用主动道具：用于验证房间充能、施放与 activeUse 事件链路 */
   S.Content.register({
     id: 'debug_ember_orb',
     kind: 'active',

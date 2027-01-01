@@ -26,6 +26,9 @@ S.ATTACKS = {
   heavy: { windup: 0.34, active: 0.13, recover: 0.40, range: 126, arc: 1.55, dmg: 50, poise: 50, stam: 30, step: 3.0 }
 };
 
+/* 盗贼专属：末影剑掷出后改用随身小刀，范围与伤害都低于普通轻击 */
+S.KNIFE_ATTACK = { windup: 0.08, active: 0.08, recover: 0.14, range: 55, arc: 1.9, dmg: 9, poise: 8, stam: 6, step: 1.2 };
+
 S.Player = class Player {
   constructor(x, y, classId) {
     var cls = (S.CLASSES && S.CLASSES.get) ? S.CLASSES.get(classId) : null;
@@ -77,6 +80,15 @@ S.Player = class Player {
     this.blocking = false;
     this.walkT = Math.random() * 10;
     this.footT = 0;
+
+    /* 末影剑：蓄力 / 掷剑 / 瞬移 / 拾回状态 */
+    this.chargeDist = 0;
+    this.fxT = 0;
+    this.swordOut = false;
+    this.swordX = 0;
+    this.swordY = 0;
+    this.blinkCd = 0;
+    this.swordPickT = 0;
 
     if (S.Mods) this.recalcStats();
   }
@@ -161,13 +173,15 @@ S.Player = class Player {
     this.stDelay = Math.max(0, this.stDelay - dt);
     this.flash = Math.max(0, this.flash - dt * 4);
     this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.6);
+    this.blinkCd = Math.max(0, this.blinkCd - dt);
+    this.swordPickT = Math.max(0, this.swordPickT - dt);
 
     var inp = S.Input;
     var aim = inp.aimAngle(this.x, this.y);
     this.aim = aim;
 
     /* 体力自动回复：出手 / 翻滚后稍作停顿即开始恢复 */
-    if (this.stDelay <= 0 && this.state !== 'roll' && this.state !== 'attack' && this.state !== 'riposte') {
+    if (this.stDelay <= 0 && this.state !== 'roll' && this.state !== 'attack' && this.state !== 'riposte' && this.state !== 'charge') {
       this.st = Math.min(this.stMax, this.st + this.stRegen * dt);
     }
 
@@ -178,11 +192,18 @@ S.Player = class Player {
       case 'attack': this.updateAttack(dt); break;
       case 'riposte': this.updateRiposte(dt); break;
       case 'use_item': this.updateUseItem(dt); break;
+      case 'charge': this.updateCharge(dt); break;
       case 'hurt': this.updateHurt(dt); break;
     }
 
     S.World.moveCircle(this, this.vx * dt, this.vy * dt);
     S.World.eject(this);
+
+    /* 走到插在地上的末影剑上会自动拾回（不一定要右键瞬移） */
+    if (this.swordOut && this.swordPickT <= 0 &&
+        S.dist(this.x, this.y, this.swordX, this.swordY) < 38) {
+      this.pickSword();
+    }
   }
 
   walk(dt, speed) {
@@ -213,6 +234,21 @@ S.Player = class Player {
     this.face = aim;
     this.blocking = false;
 
+    /* 末影剑离手：只能移动 / 翻滚 / 互动，右键瞬移（不能格挡）；
+     * 盗贼例外：可以用随身小刀攻击，并且移速更快 */
+    if (this.swordOut) {
+      var bandit = this.classId === 'bandit';
+      if (bandit && inp.mouse.leftHit && this.st >= S.KNIFE_ATTACK.stam) { this.startKnifeAttack(aim); return; }
+      if (inp.mouse.rightHit) { this.tryBlink(); return; }
+      if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
+      if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
+      if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
+      var swordUseKey = (S.ConsumableConfig && S.ConsumableConfig.keys && S.ConsumableConfig.keys.use) || 'KeyR';
+      if (inp.justPressed(swordUseKey) && this.startUseConsumable()) { return; }
+      this.walk(dt, bandit ? this.speed * 1.35 : this.speed);
+      return;
+    }
+
     if ((inp.justPressed('ShiftLeft') || inp.justPressed('ShiftRight')) && this.st > 0) {
       this.parryT = 0.17;
       S.fx.ring(this.x, this.y, 24, 70, 0.22, 'rgba(190,215,255,0.45)', 2);
@@ -221,7 +257,8 @@ S.Player = class Player {
 
     if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
     if (inp.mouse.leftHit && this.st >= ms.light.stam * 0.6) { this.startAttack('light', aim); return; }
-    if (inp.mouse.rightHit && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
+    if (inp.mouse.rightHit && this.hasEnderSword()) { this.startCharge(aim); return; }
+    if (inp.mouse.rightHit && !this.hasEnderSword() && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
     if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
     if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
     var useItemKey = (S.ConsumableConfig && S.ConsumableConfig.keys && S.ConsumableConfig.keys.use) || 'KeyR';
@@ -236,6 +273,12 @@ S.Player = class Player {
     this.face = aim;
     this.blocking = true;
 
+    if (this.swordOut) {
+      this.state = 'idle';
+      this.blocking = false;
+      this.updateIdle(dt, aim);
+      return;
+    }
     if (!inp.shift()) {
       this.state = 'idle';
       this.t = 0;
@@ -245,7 +288,8 @@ S.Player = class Player {
     }
     if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
     if (inp.mouse.leftHit && this.st >= ms.light.stam * 0.6) { this.startAttack('light', aim); return; }
-    if (inp.mouse.rightHit && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
+    if (inp.mouse.rightHit && this.hasEnderSword()) { this.startCharge(aim); return; }
+    if (inp.mouse.rightHit && !this.hasEnderSword() && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
     if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
     if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
     var useItemKey = (S.ConsumableConfig && S.ConsumableConfig.keys && S.ConsumableConfig.keys.use) || 'KeyR';
@@ -407,6 +451,39 @@ S.Player = class Player {
     S.Audio.slash(isHeavy);
   }
 
+  /* 盗贼专属：末影剑离手后的小刀攻击（范围 / 伤害均低于普通轻击） */
+  startKnifeAttack(aim) {
+    var base = S.KNIFE_ATTACK;
+    var st = this.stats;
+    var atkSpd = Math.max(0.4, st.attackSpeed || 1);
+    var a = {
+      windup: +Math.max(0.05, base.windup / atkSpd).toFixed(4),
+      active: +Math.max(0.06, base.active / atkSpd).toFixed(4),
+      recover: +Math.max(0.06, base.recover / atkSpd).toFixed(4),
+      dur: +Math.max(0.06, 0.12 / atkSpd).toFixed(4),
+      range: Math.round(st.attackDistance * (base.range / 100)),
+      arc: +Math.min(2.0, (st.attackRange || 2.0) * (base.arc / 2.0)).toFixed(3),
+      dmg: Math.round(base.dmg * st.attackPower),
+      poise: base.poise,
+      stam: base.stam,
+      step: base.step
+    };
+    this.state = 'attack';
+    this.t = 0;
+    this.attack = a;
+    this.attackType = 'knife';
+    this.attackHits = [];
+    this.didSwing = false;
+    this.st -= a.stam;
+    if (this.st < 0) this.st = 0;
+    this.stDelay = 0.5;
+    this.blocking = false;
+    this.face = aim;
+    this.vx *= 0.15;
+    this.vy *= 0.15;
+    S.Audio.slash(false);
+  }
+
   updateAttack(dt) {
     var a = this.attack;
     if (!a) { this.state = 'idle'; return; }
@@ -515,6 +592,281 @@ S.Player = class Player {
     }
   }
 
+  /* ===================== 末影剑：蓄力 / 掷剑 / 瞬移 ===================== */
+
+  hasEnderSword() {
+    var run = (S.Game && S.Game.run) ? S.Game.run : null;
+    return !!(run && run.equippedWeapon === 'ender_sword');
+  }
+
+  startCharge(aim) {
+    if (this.swordOut) return false;
+    if (this.st < 20) {
+      if (S.Game && S.Game.msg) S.Game.msg('体力不足 · 无法蓄力', 'warn', 1.2);
+      return false;
+    }
+    this.state = 'charge';
+    this.t = 0;
+    this.chargeDist = 0;
+    this.face = aim;
+    this.aim = aim;
+    this.blocking = false;
+    this.attack = null;
+    this.attackHits = null;
+    this.vx *= 0.3;
+    this.vy *= 0.3;
+    this.stDelay = 0;
+    if (S.Audio && S.Audio.tone) S.Audio.tone(220, 0.18, 'sine', 0.08, 330);
+    if (S.fx) S.fx.ring(this.x, this.y, 12, 120, 0.35, 'rgba(178,142,255,0.55)', 2);
+    return true;
+  }
+
+  updateCharge(dt) {
+    var inp = S.Input;
+    this.face = this.aim;
+    this.blocking = false;
+    this.walk(dt, this.speed * 0.72);
+
+    /* 光圈沿朝向推进：最远 480，且被墙体/雾门/未清理房间卡住 */
+    var maxD = this.chargeMaxDist();
+    this.chargeDist = Math.min(this.chargeDist + 430 * dt, maxD, 480);
+    var fully = this.chargeDist >= maxD - 0.5;
+
+    /* 蓄力持续消耗体力（绿的精力条）；蓄满光圈之后不再继续扣体力 */
+    if (!fully) {
+      this.st -= 34 * dt;
+      if (this.st <= 0) {
+        this.st = 0;
+        this.throwSword();
+        return;
+      }
+    }
+
+    /* 光圈处拖出余烬 */
+    this.fxT -= dt;
+    if (this.fxT <= 0 && S.fx) {
+      this.fxT = 0.05;
+      var rp = this.chargePoint();
+      S.fx.dot(
+        rp.x + S.rand(-16, 16), rp.y + S.rand(-10, 10),
+        S.rand(-10, 10), S.rand(-26, -8),
+        S.rand(0.3, 0.6), S.rand(1, 2.2), 'rgba(178,142,255,0.8)', { drag: 2 }
+      );
+    }
+
+    /* 蓄满后不再自动投出，只有松手（或体力耗尽 / 受击）才会掷剑 */
+    if (!inp.mouse.right) this.throwSword();
+  }
+
+  chargeRoom() {
+    var room = (S.World && S.World.roomAt) ? S.World.roomAt(this.x, this.y) : null;
+    if (!room && S.Game) room = S.Game.currentRoom;
+    return room || null;
+  }
+
+  /* 房间是否已经清理干净（没有活着的敌人 / Boss） */
+  isRoomCleared(room) {
+    if (!room) return false;
+    var game = S.Game;
+    if (game && game.roomHasEnemies && game.roomHasEnemies(room)) return false;
+    if (room === S.World.bossRoom && game && game.boss && !game.boss.dead && !game.bossDefeated) return false;
+    return true;
+  }
+
+  /* 两个房间之间是否存在一条“只经过已清理房间与开启的门”的通路 */
+  roomsConnected(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (!this.isRoomCleared(a) || !this.isRoomCleared(b)) return false;
+    var seen = Object.create(null);
+    var keyOf = function (r) { return r.gx + ',' + r.gy; };
+    var queue = [a];
+    seen[keyOf(a)] = true;
+    while (queue.length) {
+      var r = queue.shift();
+      for (var i = 0; i < r.links.length; i++) {
+        var nb = r.links[i];
+        var k = keyOf(nb);
+        if (seen[k]) continue;
+        if (!this.isRoomCleared(nb)) continue;
+        if (nb === b) return true;
+        seen[k] = true;
+        queue.push(nb);
+      }
+    }
+    return false;
+  }
+
+  /* 光圈沿朝向推进：可以穿过开启的门进入已清理的房间，但会被
+   * 墙体、雾门（封印中的门）以及还没清理的房间挡住，最远 480。 */
+  chargeMaxDist() {
+    var room = this.chargeRoom();
+    if (!room) return 0;
+    var dx = Math.cos(this.face), dy = Math.sin(this.face);
+    var maxD = 0;
+    var lastInside = 0;
+    var curRoom = room;
+    var blockedByRoom = false;
+    for (var d = 0; d <= 480; d += 4) {
+      var x = this.x + dx * d;
+      var y = this.y + dy * d;
+      if (S.World.circleHitsWall && S.World.circleHitsWall(x, y, 10)) break;
+      var r = (S.World.roomAt) ? S.World.roomAt(x, y) : null;
+      if (r) {
+        if (r !== curRoom) {
+          if (!this.isRoomCleared(r)) { blockedByRoom = true; break; }
+          curRoom = r;
+        }
+        lastInside = d;
+      }
+      maxD = d;
+    }
+    return Math.min(480, blockedByRoom ? lastInside : maxD);
+  }
+
+  chargePoint() {
+    var d = Math.max(0, Math.min(this.chargeDist || 0, this.chargeMaxDist()));
+    return { x: this.x + Math.cos(this.face) * d, y: this.y + Math.sin(this.face) * d, d: d };
+  }
+
+  throwSword() {
+    var pt = this.chargePoint();
+    var room = this.chargeRoom();
+    if (pt.d < 40 && room) {
+      var d2 = Math.min(80, this.chargeMaxDist());
+      pt = { x: this.x + Math.cos(this.face) * d2, y: this.y + Math.sin(this.face) * d2, d: d2 };
+    }
+    this.swordOut = true;
+    this.swordX = pt.x;
+    this.swordY = pt.y;
+    this.blinkCd = 0.8;
+    if (S.Game) S.Game.elecFieldId = (S.Game.elecFieldId || 0) + 1;
+    this.swordPickT = 0.25;
+    this.state = 'idle';
+    this.t = 0;
+    this.attack = null;
+    this.chargeDist = 0;
+    this.blocking = false;
+    this.stDelay = 0.35;
+    if (S.Audio && S.Audio.slash) S.Audio.slash(true);
+    if (S.fx) {
+      S.fx.burst(this.x + Math.cos(this.face) * 18, this.y + Math.sin(this.face) * 18, 16, 'rgba(170,132,255,0.92)', 340, 2.2, 0.5);
+      S.fx.ring(pt.x, pt.y, 10, 160, 0.4, 'rgba(178,142,255,0.7)', 3);
+      S.fx.burst(pt.x, pt.y, 18, 'rgba(196,160,255,0.9)', 260, 2.2, 0.55);
+    }
+    if (S.Camera && S.Camera.shake) S.Camera.shake(4, 0.16);
+    this.enderLandingHit(pt.x, pt.y);
+    if (S.Game && S.Game.msg) S.Game.msg('末影剑 · 掷出', 'rest', 1.2);
+  }
+
+  /* 落点小范围击退 + 少量伤害 */
+  enderLandingHit(x, y) {
+    var game = S.Game;
+    if (!game) return;
+    var room = (S.World && S.World.roomAt) ? S.World.roomAt(x, y) : null;
+    if (!room) return;
+    var list = [];
+    for (var i = 0; i < game.enemies.length; i++) if (!game.enemies[i].dead) list.push(game.enemies[i]);
+    if (game.boss && !game.boss.dead && game.boss.active) list.push(game.boss);
+    for (var k = 0; k < list.length; k++) {
+      var e = list[k];
+      if (e.room && e.room !== room) continue;
+      if (S.dist(x, y, e.x, e.y) > 78 + e.r) continue;
+      e.takeDamage(10, 20, x, y, {});
+      var ka = Math.atan2(e.y - y, e.x - x) + S.rand(-0.4, 0.4);
+      e.vx = Math.cos(ka) * 420;
+      e.vy = Math.sin(ka) * 420;
+      e.knockT = 0.45;
+      if (e.act !== undefined) e.act = null;
+    }
+  }
+
+  tryBlink() {
+    if (!this.swordOut) return false;
+    var game = S.Game;
+    if (this.blinkCd > 0) {
+      if (game && game.msg) game.msg('瞬移冷却中', 'warn', 0.9);
+      return false;
+    }
+    var swordRoom = (S.World && S.World.roomAt) ? S.World.roomAt(this.swordX, this.swordY) : null;
+    var myRoom = this.chargeRoom();
+    /* 允许跨房间瞬移，但只能经过“已清理房间 + 开启的门” */
+    if (!swordRoom || !myRoom || !this.roomsConnected(myRoom, swordRoom)) {
+      if (game && game.msg) game.msg('雾门阻挡 · 无法瞬移', 'warn', 1.4);
+      return false;
+    }
+
+    var spot = this.findBlinkSpot(swordRoom);
+    var ox = this.x, oy = this.y;
+    this.x = spot.x;
+    this.y = spot.y;
+    this.vx = 0;
+    this.vy = 0;
+    this.state = 'idle';
+    this.t = 0;
+    this.swordOut = false;
+    this.blinkCd = 0.5;
+    this.invuln = Math.max(this.invuln, 0.18);
+    if (S.World && S.World.eject) S.World.eject(this);
+    if (S.fx) {
+      S.fx.burst(ox, oy, 22, 'rgba(150,110,230,0.85)', 300, 2.4, 0.55);
+      S.fx.ring(ox, oy, 10, 220, 0.35, 'rgba(160,120,240,0.7)', 3);
+      S.fx.burst(this.x, this.y, 26, 'rgba(196,160,255,0.95)', 340, 2.4, 0.6);
+      S.fx.ring(this.x, this.y, 12, 260, 0.4, 'rgba(210,180,255,0.8)', 3);
+    }
+    if (S.Audio && S.Audio.tone) S.Audio.tone(520, 0.18, 'triangle', 0.1, 900);
+    if (S.Camera && S.Camera.shake) S.Camera.shake(5, 0.18);
+    if (game && game.msg) game.msg('末影剑 · 瞬移', 'rest', 1.0);
+    return true;
+  }
+
+  /* 在剑周围找一个能站的落点，优先靠近玩家这一侧 */
+  findBlinkSpot(room) {
+    var base = Math.atan2(this.y - this.swordY, this.x - this.swordX);
+    for (var d = 26; d <= 120; d += 18) {
+      for (var k = 0; k < 16; k++) {
+        var a = base + (k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) / 8 * Math.PI;
+        var x = this.swordX + Math.cos(a) * d;
+        var y = this.swordY + Math.sin(a) * d;
+        if (x < room.x0 + this.r || x > room.x1 - this.r) continue;
+        if (y < room.y0 + this.r || y > room.y1 - this.r) continue;
+        if (S.World.circleHitsWall && S.World.circleHitsWall(x, y, this.r)) continue;
+        return { x: x, y: y };
+      }
+    }
+    return { x: this.swordX, y: this.swordY };
+  }
+
+  /* 收剑回手的公共逻辑 */
+  stowSword(message) {
+    if (!this.swordOut) return false;
+    this.swordOut = false;
+    this.chargeDist = 0;
+    this.blinkCd = 0;
+    this.swordPickT = 0;
+    this.stDelay = Math.max(this.stDelay, 0.2);
+    if (this.state === 'charge') {
+      this.state = 'idle';
+      this.t = 0;
+    }
+    if (S.fx) S.fx.ring(this.x, this.y, 10, 140, 0.35, 'rgba(180,140,255,0.6)', 2);
+    if (S.Audio && S.Audio.tone) S.Audio.tone(520, 0.12, 'triangle', 0.08, 760);
+    if (message && S.Game && S.Game.msg) S.Game.msg(message, 'rest', 1.2);
+    return true;
+  }
+
+  /* 走进新房间时自动收剑回手，避免空手卡关 */
+  recallSword(silent) {
+    return this.stowSword(silent ? '' : '末影剑 · 自动回手');
+  }
+
+  /* 走到插在地上的剑上把它捡回来 */
+  pickSword() {
+    if (!this.swordOut) return false;
+    if (S.fx) S.fx.burst(this.swordX, this.swordY, 16, 'rgba(196,160,255,0.9)', 240, 2, 0.5);
+    return this.stowSword('拾回末影剑');
+  }
+
   takeDamage(dmg, sx, sy, opt) {
     if (this.dead) return 0;
     if (this.invuln > 0) return 0;
@@ -540,6 +892,9 @@ S.Player = class Player {
       });
       if (pre && pre.prevented) return 0;
     }
+
+    /* 末影剑蓄力中受击：先把剑掷到光圈处再结算伤害 */
+    if (this.state === 'charge') this.throwSword();
 
     /* 弹反判定 */
     if (this.state === 'guard' && facing && this.parryT > 0 && !opt.unblockable) {
@@ -768,6 +1123,11 @@ S.Enemy = class Enemy {
     this.aggroed = false;
     this.riposteDamage = 95;
     this.knockT = 0;
+    this.charge = 0;
+    this.chargeT = 0;
+    this.paralyzeT = 0;
+    this.elecStunField = 0;
+    this.coulombCd = 0;
   }
 
   get alive() { return !this.dead; }
@@ -792,6 +1152,11 @@ S.Enemy = class Enemy {
     this.aggroed = false;
     this.face = Math.PI;
     this.knockT = 0;
+    this.charge = 0;
+    this.chargeT = 0;
+    this.paralyzeT = 0;
+    this.elecStunField = 0;
+    this.coulombCd = 0;
   }
 
   update(dt, g) {
@@ -810,6 +1175,21 @@ S.Enemy = class Enemy {
     if (this.state !== 'stagger' && this.poise < this.poiseMax) {
       this.poiseT -= dt;
       if (this.poiseT <= 0) this.poise = Math.min(this.poiseMax, this.poise + 16 * dt);
+    }
+
+    /* 库仑定律：电麻痹（不能行动，优先于击退） */
+    if (this.paralyzeT > 0) {
+      this.paralyzeT -= dt;
+      this.vx *= Math.pow(0.04, dt);
+      this.vy *= Math.pow(0.04, dt);
+      S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+      if (this.paralyzeT <= 0) {
+        this.paralyzeT = 0;
+        this.state = 'idle';
+        this.t = 0;
+        this.cool = Math.max(this.cool, 0.3);
+      }
+      return;
     }
 
     if (this.knockT > 0) {
@@ -978,6 +1358,7 @@ S.Enemy = class Enemy {
         dmg: dmg,
         poiseDmg: poiseDmg,
         riposte: !!opt.riposte,
+        electric: !!opt.electric,
         isBoss: false,
         player: S.Game ? S.Game.player : null
       });
@@ -1088,6 +1469,11 @@ S.Boss = class Boss {
     this.emberT = 0;
     this.room = null;
     this.knockT = 0;
+    this.charge = 0;
+    this.chargeT = 0;
+    this.paralyzeT = 0;
+    this.elecStunField = 0;
+    this.coulombCd = 0;
   }
 
   get alive() { return !this.dead; }
@@ -1114,6 +1500,11 @@ S.Boss = class Boss {
     this.invuln = 0;
     this.face = Math.PI;
     this.knockT = 0;
+    this.charge = 0;
+    this.chargeT = 0;
+    this.paralyzeT = 0;
+    this.elecStunField = 0;
+    this.coulombCd = 0;
   }
 
   activate(g) {
@@ -1143,6 +1534,25 @@ S.Boss = class Boss {
 
     if (this.stDelay <= 0 && !this.act && this.state !== 'transition' && this.state !== 'stagger') {
       this.st = Math.min(this.stMax, this.st + this.stRegen * dt);
+    }
+
+    /* 库仑定律：电麻痹 */
+    if (this.paralyzeT > 0) {
+      this.paralyzeT -= dt;
+      this.vx *= Math.pow(0.04, dt);
+      this.vy *= Math.pow(0.04, dt);
+      if (this.room) {
+        this.x = S.clamp(this.x, this.room.x0 + this.r, this.room.x1 - this.r);
+        this.y = S.clamp(this.y, this.room.y0 + this.r, this.room.y1 - this.r);
+      }
+      S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+      if (this.paralyzeT <= 0) {
+        this.paralyzeT = 0;
+        this.state = 'chase';
+        this.t = 0;
+        this.cool = Math.max(this.cool, 0.4);
+      }
+      return;
     }
 
     if (this.knockT > 0) {
@@ -1486,6 +1896,7 @@ S.Boss = class Boss {
         dmg: dmg,
         poiseDmg: poiseDmg,
         riposte: !!opt.riposte,
+        electric: !!opt.electric,
         isBoss: true,
         player: S.Game ? S.Game.player : null
       });

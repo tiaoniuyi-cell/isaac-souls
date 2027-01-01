@@ -1504,6 +1504,7 @@ S.Renderer = {
     this.drawEndingAltar(ctx, game);
     this.drawBlessingPoint(ctx, game, biome);
     this.drawItem(ctx, game);
+    this.drawEnderEffects(ctx, game);
     this.drawDoorSigns(ctx, S.Camera.ox, S.Camera.oy, S.Camera.ox + S.W, S.Camera.oy + S.H);
 
     var i;
@@ -1520,6 +1521,8 @@ S.Renderer = {
       if (game.enemies[i].dead && game.enemies[i].deathT < 1.5) game.enemies[i].draw(ctx);
     }
     for (i = 0; i < actors.length; i++) actors[i].draw(ctx);
+
+    this.drawCoulomb(ctx, game);
 
     if (game.state !== 'victory') S.fx.draw(ctx);
 
@@ -2128,6 +2131,112 @@ S.Renderer = {
         ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
         ctx.stroke();
         ctx.restore();
+      } else if (it.itemId === 'ender_sword' || it.type === 'endersword') {
+        /* 末影剑：暗紫虚空悬浮剑 */
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        var eg = ctx.createRadialGradient(x, y - 18, 2, x, y - 18, 62);
+        eg.addColorStop(0, 'rgba(214,186,255,0.85)');
+        eg.addColorStop(0.42, 'rgba(140,104,238,0.40)');
+        eg.addColorStop(1, 'rgba(76,48,168,0)');
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.arc(x, y - 18, 62, 0, S.TAU);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(x, y - 22);
+        ctx.rotate(-0.42 + Math.sin(t * 1.4) * 0.08);
+        var eblade = ctx.createLinearGradient(0, -34, 0, 20);
+        eblade.addColorStop(0, 'rgba(236,222,255,0.98)');
+        eblade.addColorStop(0.55, 'rgba(178,138,248,0.96)');
+        eblade.addColorStop(1, 'rgba(108,68,190,0.92)');
+        ctx.fillStyle = eblade;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.lineTo(7.5, -10);
+        ctx.lineTo(4.5, 14);
+        ctx.lineTo(0, 19);
+        ctx.lineTo(-4.5, 14);
+        ctx.lineTo(-7.5, -10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(226,204,255,0.8)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -28);
+        ctx.lineTo(0, 14);
+        ctx.stroke();
+        ctx.fillStyle = '#6f5a9c';
+        ctx.fillRect(-13, 17, 26, 4.5);
+        ctx.fillStyle = '#4a3a70';
+        ctx.fillRect(-2.5, 21, 5, 13);
+        ctx.fillStyle = '#cab0ee';
+        ctx.beginPath();
+        ctx.arc(0, 36, 3.8, 0, S.TAU);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = 'rgba(186,150,255,' + (0.42 + Math.sin(t * 3) * 0.18) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
+        ctx.stroke();
+        ctx.restore();
+      } else if (it.itemId === 'coulomb_law' || it.type === 'coulomb') {
+        /* 库仑定律：蓝白电球 + 电弧 */
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        var cg = ctx.createRadialGradient(x, y - 18, 2, x, y - 18, 60);
+        cg.addColorStop(0, 'rgba(220,244,255,0.9)');
+        cg.addColorStop(0.4, 'rgba(120,190,255,0.42)');
+        cg.addColorStop(1, 'rgba(60,110,220,0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(x, y - 18, 60, 0, S.TAU);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(x, y - 22);
+        ctx.fillStyle = 'rgba(226,246,255,0.95)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 9, 0, S.TAU);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(140,200,255,0.9)';
+        ctx.lineWidth = 1.6;
+        for (var ci = 0; ci < 3; ci++) {
+          var ca = t * 2 + ci / 3 * S.TAU;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ca) * 13, Math.sin(ca) * 13);
+          ctx.lineTo(Math.cos(ca + 0.5) * 22, Math.sin(ca + 0.5) * 22);
+          ctx.lineTo(Math.cos(ca + 0.1) * 30, Math.sin(ca + 0.1) * 30);
+          ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.98)';
+        ctx.beginPath();
+        ctx.moveTo(-3, -16);
+        ctx.lineTo(4, -4);
+        ctx.lineTo(0, -4);
+        ctx.lineTo(5, 8);
+        ctx.lineTo(-3, -1);
+        ctx.lineTo(1, -1);
+        ctx.lineTo(-5, -14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = 'rgba(140,205,255,' + (0.4 + Math.sin(t * 5) * 0.2) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(x, it.y + 10, 30, 13, 0, 0, S.TAU);
+        ctx.stroke();
+        ctx.restore();
       } else if (it.type === 'souls') {
         /* 池空兜底：金色余魂残渣光团台座 */
         ctx.save();
@@ -2223,6 +2332,223 @@ S.Renderer = {
         ctx.stroke();
         ctx.restore();
       }
+    }
+  },
+
+  drawEnderEffects: function (ctx, game) {
+    var p = game.player;
+    if (!p || p.dead) return;
+    var t = game.time;
+
+    if (p.state === 'charge') {
+      var dist = p.chargeDist || 0;
+      var x = p.x + Math.cos(p.face) * dist;
+      var y = p.y + Math.sin(p.face) * dist;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      /* 光圈推进轨迹 */
+      var trail = ctx.createLinearGradient(p.x, p.y, x, y);
+      trail.addColorStop(0, 'rgba(130,96,230,0)');
+      trail.addColorStop(0.65, 'rgba(150,112,250,0.16)');
+      trail.addColorStop(1, 'rgba(190,150,255,0.30)');
+      ctx.strokeStyle = trail;
+      ctx.lineWidth = 30;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      /* 地面光圈（压扁成椭圆） */
+      var pulse = 0.55 + Math.sin(t * 9) * 0.2;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(1, 0.55);
+      ctx.strokeStyle = 'rgba(186,148,255,' + pulse + ')';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 30, 0, S.TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120,84,210,' + (pulse * 0.7) + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, S.TAU);
+      ctx.stroke();
+      for (var i = 0; i < 6; i++) {
+        var a = t * 2.2 + i / 6 * S.TAU;
+        ctx.fillStyle = 'rgba(210,182,255,' + (0.5 + 0.3 * Math.sin(t * 5 + i)) + ')';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 20, Math.sin(a) * 12, 2.4, 0, S.TAU);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      /* 朝向引导线 */
+      ctx.strokeStyle = 'rgba(200,168,255,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(p.face) * 24, p.y + Math.sin(p.face) * 24);
+      ctx.lineTo(x - Math.cos(p.face) * 30, y - Math.sin(p.face) * 30);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    if (p.swordOut) {
+      var sx = p.swordX, sy = p.swordY;
+
+      /* 虚空光晕 */
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      var g = ctx.createRadialGradient(sx, sy - 10, 2, sx, sy - 10, 46);
+      g.addColorStop(0, 'rgba(210,180,255,0.55)');
+      g.addColorStop(0.45, 'rgba(140,100,230,0.28)');
+      g.addColorStop(1, 'rgba(90,60,180,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(sx, sy - 10, 46, 0, S.TAU);
+      ctx.fill();
+      ctx.restore();
+
+      /* 插在地上的剑 */
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(0.32);
+      ctx.fillStyle = '#2a2238';
+      ctx.fillRect(-3, -6, 6, 20);
+      ctx.fillStyle = '#5b4a7c';
+      ctx.fillRect(-11, -8, 22, 4);
+      var bl = ctx.createLinearGradient(0, -8, 0, -52);
+      bl.addColorStop(0, 'rgba(168,130,244,0.95)');
+      bl.addColorStop(0.6, 'rgba(220,196,255,0.95)');
+      bl.addColorStop(1, 'rgba(140,100,220,0.9)');
+      ctx.fillStyle = bl;
+      ctx.beginPath();
+      ctx.moveTo(-4, -8);
+      ctx.lineTo(0, -52);
+      ctx.lineTo(4, -8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      /* 地面暗紫光环；冷却结束时光环变亮提示可瞬移 */
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      var ringA = p.blinkCd > 0 ? 0.25 : 0.55 + Math.sin(t * 4) * 0.2;
+      ctx.strokeStyle = 'rgba(176,140,255,' + ringA + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 8, 30, 13, 0, 0, S.TAU);
+      ctx.stroke();
+      if (p.blinkCd <= 0) {
+        ctx.strokeStyle = 'rgba(226,206,255,' + (0.3 + Math.sin(t * 6) * 0.2) + ')';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 8, 40, 18, 0, 0, S.TAU);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  },
+
+  /* 库仑定律：末影剑电场 / 电弧 / 敌人电荷标记 */
+  drawCoulomb: function (ctx, game) {
+    var i;
+    var f = game.coulombField;
+    if (f) {
+      var t = game.time;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      var grd = ctx.createRadialGradient(f.x, f.y, 6, f.x, f.y, f.r);
+      grd.addColorStop(0, 'rgba(150,200,255,0.18)');
+      grd.addColorStop(0.65, 'rgba(110,160,255,0.10)');
+      grd.addColorStop(1, 'rgba(80,130,255,0)');
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, S.TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(175,215,255,' + (0.4 + Math.sin(t * 7) * 0.18) + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r * (0.92 + Math.sin(t * 5) * 0.02), 0, S.TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(140,190,255,0.22)';
+      ctx.lineWidth = 1;
+      for (i = 0; i < 3; i++) {
+        var rr = f.r * (0.35 + i * 0.22);
+        var a0 = t * (i % 2 ? -1.4 : 1.4);
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, rr, a0, a0 + Math.PI * 1.1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /* 电弧 */
+    if (game.elecArcs && game.elecArcs.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < game.elecArcs.length; i++) {
+        var a = game.elecArcs[i];
+        var life = 1 - a.t / 0.22;
+        if (life <= 0) continue;
+        var mx = (a.x1 + a.x2) / 2;
+        var my = (a.y1 + a.y2) / 2;
+        var nx = -(a.y2 - a.y1);
+        var ny = (a.x2 - a.x1);
+        var len = Math.sqrt(nx * nx + ny * ny) || 1;
+        nx /= len;
+        ny /= len;
+        var bend = a.bend || 0;
+        ctx.strokeStyle = 'rgba(190,230,255,' + (life * 0.9) + ')';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(a.x1, a.y1);
+        ctx.lineTo(mx + nx * bend, my + ny * bend);
+        ctx.lineTo(mx - nx * bend * 0.6, my - ny * bend * 0.6);
+        ctx.lineTo(a.x2, a.y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /* 敌人 + / − 电荷标记与麻痹火花 */
+    var list = [];
+    for (i = 0; i < game.enemies.length; i++) if (!game.enemies[i].dead) list.push(game.enemies[i]);
+    if (game.boss && !game.boss.dead) list.push(game.boss);
+    var font = S.UI_FONT || 'serif';
+    for (i = 0; i < list.length; i++) {
+      var e = list[i];
+      var t2 = game.time;
+      if (e.paralyzeT > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (var k = 0; k < 4; k++) {
+          var ang = t2 * 9 + k / 4 * S.TAU;
+          var rr2 = e.r + 6 + Math.sin(t2 * 13 + k) * 4;
+          ctx.fillStyle = 'rgba(170,220,255,' + (0.4 + Math.sin(t2 * 17 + k) * 0.25) + ')';
+          ctx.beginPath();
+          ctx.arc(e.x + Math.cos(ang) * rr2, e.y - e.r * 0.4 + Math.sin(ang) * rr2 * 0.6, 1.6, 0, S.TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      if (!e.charge) continue;
+      var positive = e.charge > 0;
+      ctx.save();
+      ctx.font = '700 15px ' + font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var ty = e.y - e.r - 26;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = positive ? 'rgba(255,120,90,0.16)' : 'rgba(110,175,255,0.16)';
+      ctx.beginPath();
+      ctx.arc(e.x, ty, 11, 0, S.TAU);
+      ctx.fill();
+      ctx.fillStyle = positive ? 'rgba(255,150,120,0.95)' : 'rgba(150,200,255,0.95)';
+      ctx.fillText(positive ? '+' : '−', e.x, ty + 1);
+      ctx.restore();
     }
   },
 
@@ -2390,6 +2716,7 @@ S.Renderer = {
   drawPlayer: function (ctx, p, game) {
     var sc = 1.26;
     var hasCloud = !!(game && game.run && game.run.hasItem('cloud_sword'));
+    var hasEnder = !!(game && game.run && game.run.equippedWeapon === 'ender_sword');
     var cid = p.classId || (game && game.selectedClassId) || 'vagabond';
     if (cid !== 'vagabond' && cid !== 'hero' && cid !== 'warrior' && cid !== 'bandit') cid = 'vagabond';
 
@@ -2650,6 +2977,8 @@ S.Renderer = {
     } else if (p.state === 'guard') {
       sa = 0.12;
     }
+    /* 末影剑掷出后手里是空的；盗贼会亮出随身小刀 */
+    if (!p.swordOut || cid === 'bandit') {
     ctx.save();
     ctx.translate(7.5, 6.5);
     ctx.rotate(sa);
@@ -2767,6 +3096,20 @@ S.Renderer = {
       ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(41, 0); ctx.stroke();
     }
     ctx.restore();
+    }
+
+    if (hasEnder && !p.swordOut) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      var eg = ctx.createRadialGradient(26, 0, 2, 26, 0, 22);
+      eg.addColorStop(0, 'rgba(200,168,255,0.40)');
+      eg.addColorStop(1, 'rgba(120,80,220,0)');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(26, 0, 22, 0, S.TAU);
+      ctx.fill();
+      ctx.restore();
+    }
 
     /* 左手盾牌（按职业配色与形状区分；举盾时立于身前） */
     ctx.save();

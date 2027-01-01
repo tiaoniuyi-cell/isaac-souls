@@ -174,15 +174,15 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.5.0', '当前发布版本号为 0.5.0（' + S.VERSION + '）');
+  assert(S.VERSION === '0.6.0', '当前发布版本号为 0.6.0（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
   assert(S.VERSION_DATE === '2027-01-01', '版本日期为 2027-01-01（' + S.VERSION_DATE + '）');
-  assert(S.versionLabel() === 'v0.5.0' && S.versionLabel() === 'v' + S.VERSION,
-    '版本显示标签为 v0.5.0（' + S.versionLabel() + '）');
+  assert(S.versionLabel() === 'v0.6.0' && S.versionLabel() === 'v' + S.VERSION,
+    '版本显示标签为 v0.6.0（' + S.versionLabel() + '）');
   const changelogPath = path.join(ROOT, 'CHANGELOG.md');
   const changelogText = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
-  assert(changelogText.indexOf('## [v0.5.0]') >= 0 && changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
+  assert(changelogText.indexOf('## [v0.6.0]') >= 0 && changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
     'CHANGELOG.md 包含当前版本条目（v' + S.VERSION + '）');
   assert(S.Biomes && S.World && S.Renderer && S.HUD && S.Game && S.Player && S.Boss,
     '全部核心旧模块正确挂载至 window.S');
@@ -246,7 +246,9 @@ try {
     '特殊房只和一间普通房相连');
   assert(specials.every(r => !r.links.some(nb => specials.indexOf(nb) >= 0)), '特殊房间之间不相连');
 
-  assert(W.item && W.item.type === 'item' && W.item.itemId === 'cloud_sword' && !W.item.taken, '宝箱房里刷出了云剑');
+  const treasureIds = ['cloud_sword', 'ender_sword', 'coulomb_law'];
+  assert(W.item && W.item.type === 'item' && treasureIds.indexOf(W.item.itemId) >= 0 && !W.item.taken,
+    '宝箱房里刷出了道具（' + (W.item && W.item.itemId) + '）');
   assert(W.item.x > W.treasureRoom.x0 && W.item.x < W.treasureRoom.x1 &&
     W.item.y > W.treasureRoom.y0 && W.item.y < W.treasureRoom.y1, '云剑在宝箱房内部');
   assert(!W.circleHitsWall(W.item.x, W.item.y, 12), '云剑不在墙里');
@@ -442,14 +444,17 @@ try {
   game.startRun();
   clearKeys();
   const tr = W.treasureRoom;
-  assert(W.item && !W.item.taken, '新一层宝箱房里有云剑');
+  assert(W.item && !W.item.taken, '新一层宝箱房里有道具');
   putPlayerIn(tr, 0, 0);
   game.player.x = W.item.x;
   game.player.y = W.item.y;
   game.player.invuln = 1;
   frame(2, () => { game.player.invuln = 1; });
-  assert(game.cloudSword === true, '走过去自动拾取云剑');
-  assert(W.item.taken === true, '云剑已被拿走');
+  const pedEarly = W.item.itemId;
+  assert(game.run.hasItem(pedEarly) === true && W.item.taken === true, '走过去自动拾取道具 ' + pedEarly);
+  if (!game.run.hasItem('cloud_sword')) game.run.addItem('cloud_sword');
+  if (game.run.hasItem('ender_sword')) game.run.removeItem('ender_sword'); /* 本段只测云剑基础效果 */
+  assert(game.cloudSword === true, '持有云剑后兼容属性 game.cloudSword === true');
   assert(game.player.hp === game.player.hpMax, '拾取道具不影响生命');
 
   const foe2 = game.enemies[0];
@@ -1205,9 +1210,19 @@ try {
   assert(d3 === null, '道具池抽空时 S.Pools.draw 返回 null');
 
   game.startRun('lothric', 'vagabond', 777);
-  assert(W.item && W.item.type === 'item' && W.item.itemId === 'cloud_sword', '首层宝箱房抽到 cloud_sword');
+  const firstT = W.item && W.item.itemId;
+  assert(W.item && W.item.type === 'item' && treasureIds.indexOf(firstT) >= 0, '首层宝箱房抽到道具（' + firstT + '）');
   killCurrentBoss();
   game.descend('siofra');
+  const secondT = W.item && W.item.itemId;
+  assert(W.item && W.item.type === 'item' && secondT && secondT !== firstT, '第二层宝箱房抽到另一件道具（' + secondT + '）');
+  killCurrentBoss();
+  game.descend('irithyll');
+  const thirdT = W.item && W.item.itemId;
+  assert(W.item && W.item.type === 'item' && thirdT && thirdT !== firstT && thirdT !== secondT,
+    '第三层宝箱房抽到剩下的道具（' + thirdT + '）');
+  killCurrentBoss();
+  game.descend('anor_londo');
   assert(W.item && W.item.type === 'souls' && W.item.amount === 50 && !W.item.taken,
     'treasure 池抽空后宝箱房生成 type: "souls" 兜底台座');
 
@@ -2404,6 +2419,108 @@ try {
     }
   }
   assert(v050ParityOk, 'v0.5.0 不升级、无消耗品时 4 个出身（vagabond / hero / warrior / bandit）全部 20 项衍生数值与 v0.4.0 真值完全一致');
+
+  /* 11. 新增道具：末影剑 + 库仑定律（v0.4.0 移植回归） */
+  console.log('【v0.5.0-11. 新增道具：末影剑 / 库仑定律】');
+  const enderDef = S.Content.get('ender_sword');
+  const couDef = S.Content.get('coulomb_law');
+  assert(enderDef && enderDef.kind === 'weapon' && enderDef.weaponType === 'ender_sword', '末影剑已注册为武器');
+  assert(couDef && couDef.kind === 'passive', '库仑定律已注册为被动道具');
+  const treasurePool = S.Pools.getPool('treasure', { includeSeen: true, includeLocked: true }).map(e => e.id);
+  assert(treasurePool.indexOf('ender_sword') >= 0 && treasurePool.indexOf('coulomb_law') >= 0 &&
+    treasurePool.indexOf('cloud_sword') >= 0, 'treasure 池包含云剑 / 末影剑 / 库仑定律');
+
+  /* 末影剑：蓄力 → 松手掷剑 → 右键瞬移回手 */
+  game.startRun('lothric', 'vagabond', 9301);
+  clearKeys();
+  game.run.addItem('ender_sword');
+  const endP = game.player;
+  putPlayerIn(W.startRoom, 0, 0);
+  endP.invuln = 1;
+  endP.st = endP.stMax;
+  game.statusOpen = false;
+  S.Input.mouse.x = S.W / 2;
+  S.Input.mouse.y = S.H / 2;
+  S.Input.mouse.rightHit = true;
+  S.Input.mouse.right = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(endP.state === 'charge', '装备末影剑后右键进入蓄力');
+  for (let i = 0; i < 24; i++) { endP.invuln = 1; S.Input.mouse.right = true; game.update(1 / 60); S.Input.endFrame(); }
+  assert(endP.chargeDist > 0, '蓄力光圈向前推进');
+  S.Input.mouse.right = false;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(endP.swordOut === true && endP.state !== 'charge', '松手后掷出末影剑');
+  endP.blinkCd = 0;
+  S.Input.mouse.rightHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(endP.swordOut === false, '右键瞬移并把剑收回手上');
+
+  /* 库仑定律：命中链电（至多 3 个目标） */
+  game.startRun('lothric', 'vagabond', 9302);
+  clearKeys();
+  game.run.addItem('coulomb_law');
+  const cp = game.player;
+  putPlayerIn(W.startRoom, 0, 0);
+  cp.invuln = 1;
+  const spawnFoe = function (x, y, charge) {
+    const foe = new S.Enemy({ type: 'hollow', x: x, y: y, room: W.startRoom, floor: game.floor });
+    foe.room = W.startRoom;
+    foe.reset();
+    foe.x = x; foe.y = y;
+    foe.hpMax = 300; foe.hp = 300;
+    foe.state = 'stagger'; foe.staggerDur = 99; foe.t = 0;
+    foe.charge = charge || 0; foe.chargeT = charge ? 10 : 0;
+    game.enemies.push(foe);
+    return foe;
+  };
+  const chainFoes = [];
+  for (let i = 0; i < 4; i++) chainFoes.push(spawnFoe(W.startRoom.cx - 300 + i * 100, W.startRoom.cy, 0));
+  const chainHp = chainFoes.map(f => f.hp);
+  chainFoes[0].takeDamage(20, 20, cp.x, cp.y, {});
+  assert(chainFoes[0].hp <= chainHp[0] - 20, '电击使命中目标受到额外伤害');
+  assert(chainFoes[1].hp < chainHp[1] && chainFoes[2].hp < chainHp[2], '电击传导到第二、第三个敌人');
+  assert(chainFoes[3].hp === chainHp[3], '电击最多只影响 3 个敌人');
+
+  /* 云剑 + 库仑定律：格挡后给敌人挂电荷，格挡本身不造成电击伤害 */
+  game.startRun('lothric', 'vagabond', 9303);
+  clearKeys();
+  game.run.addItem('cloud_sword');
+  game.run.addItem('coulomb_law');
+  const ccFoe = game.enemies[0];
+  ccFoe.reset();
+  ccFoe.hpMax = 300; ccFoe.hp = 300;
+  const ccp = game.player;
+  putPlayerIn(ccFoe.room, 0, 0);
+  ccp.x = ccFoe.x - 56; ccp.y = ccFoe.y; ccp.face = 0;
+  ccp.state = 'attack'; ccp.t = 0.06; ccp.attack = S.ATTACKS.light; ccp.attackHits = []; ccp.invuln = 0;
+  const ccHp = ccp.hp, ccFoeHp = ccFoe.hp;
+  ccp.takeDamage(25, ccFoe.x, ccFoe.y, { source: ccFoe });
+  assert(ccp.hp === ccHp, '云剑格挡免伤');
+  assert(ccFoe.charge === 1 || ccFoe.charge === -1, '格挡后敌人获得随机电荷');
+  assert(ccFoe.hp === ccFoeHp, '格挡本身不造成电击伤害');
+
+  /* 末影剑 + 库仑定律：掷剑后电场造成电击，带电敌人被眩晕 */
+  game.startRun('lothric', 'vagabond', 9304);
+  clearKeys();
+  game.run.addItem('coulomb_law');
+  game.run.addItem('ender_sword');
+  const fp = game.player;
+  putPlayerIn(W.startRoom, 0, 0);
+  fp.invuln = 1;
+  fp.face = 0;
+  fp.chargeDist = 120;
+  fp.throwSword();
+  const fieldCharge = spawnFoe(fp.swordX + 40, fp.swordY, 1);
+  const fieldPlain = spawnFoe(fp.swordX, fp.swordY + 120, 0);
+  const fcHp = fieldCharge.hp, fpPlainHp = fieldPlain.hp;
+  for (let i = 0; i < 34; i++) { fp.invuln = 1; game.update(1 / 60); S.Input.endFrame(); }
+  assert(game.coulombField && game.coulombField.r === 220, '末影剑掷出后生成半径 220 的圆形电场');
+  assert(fieldCharge.hp < fcHp && fieldPlain.hp < fpPlainHp, '电场对范围内敌人造成电击伤害');
+  assert(fieldCharge.paralyzeT > 0, '带电敌人被电场眩晕');
+  assert(fieldPlain.paralyzeT === 0, '未带电敌人不会被电场眩晕');
 
   /* 清理测试尾部监听器，保持运行环境干净 */
   S.Events.clearRun();
