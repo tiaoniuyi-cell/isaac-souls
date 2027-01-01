@@ -90,6 +90,13 @@ S.Player = class Player {
     this.blinkCd = 0;
     this.swordPickT = 0;
 
+    /* 雷公电母：玩家电荷 / 云剑电荷 / 剑电荷 / 电麻痹 */
+    this.charge = null;
+    this.cloudCharge = null;
+    this.swordCharge = null;
+    this.stunT = 0;
+    this.swordWeaponId = null;
+
     if (S.Mods) this.recalcStats();
   }
 
@@ -176,6 +183,31 @@ S.Player = class Player {
     this.blinkCd = Math.max(0, this.blinkCd - dt);
     this.swordPickT = Math.max(0, this.swordPickT - dt);
 
+    if (this.charge) {
+      this.charge.t -= dt;
+      if (this.charge.t <= 0) this.charge = null;
+    }
+    if (this.cloudCharge) {
+      this.cloudCharge.t -= dt;
+      if (this.cloudCharge.t <= 0) this.cloudCharge = null;
+    }
+    if (this.stunT > 0) {
+      this.stunT -= dt;
+      this.vx *= Math.pow(0.01, dt);
+      this.vy *= Math.pow(0.01, dt);
+      S.World.moveCircle(this, this.vx * dt, this.vy * dt);
+      if (S.fx && Math.random() < dt * 22) {
+        S.fx.spark(this.x + S.rand(-14, 14), this.y + S.rand(-20, 4),
+          S.rand(-50, 50), S.rand(-90, -20), 0.28, 1.7, 'rgba(170,220,255,0.9)');
+      }
+      if (this.stunT <= 0) {
+        this.stunT = 0;
+        this.state = 'idle';
+        this.t = 0;
+      }
+      return;
+    }
+
     var inp = S.Input;
     var aim = inp.aimAngle(this.x, this.y);
     this.aim = aim;
@@ -204,6 +236,7 @@ S.Player = class Player {
         S.dist(this.x, this.y, this.swordX, this.swordY) < 38) {
       this.pickSword();
     }
+
   }
 
   walk(dt, speed) {
@@ -237,9 +270,10 @@ S.Player = class Player {
     /* 末影剑离手：只能移动 / 翻滚 / 互动，右键瞬移（不能格挡）；
      * 盗贼例外：可以用随身小刀攻击，并且移速更快 */
     if (this.swordOut) {
-      var bandit = this.classId === 'bandit';
+      var disarmedEnder = this.hasEnderSword();
+      var bandit = this.classId === 'bandit' && disarmedEnder;
       if (bandit && inp.mouse.leftHit && this.st >= S.KNIFE_ATTACK.stam) { this.startKnifeAttack(aim); return; }
-      if (inp.mouse.rightHit) { this.tryBlink(); return; }
+      if (inp.mouse.rightHit) { if (disarmedEnder) this.tryBlink(); return; }
       if (inp.justPressed('Space') && this.st >= 20) { this.startRoll(); return; }
       if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
       if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
@@ -737,11 +771,17 @@ S.Player = class Player {
       pt = { x: this.x + Math.cos(this.face) * d2, y: this.y + Math.sin(this.face) * d2, d: d2 };
     }
     this.swordOut = true;
+    this.swordWeaponId = 'ender_sword';
     this.swordX = pt.x;
     this.swordY = pt.y;
     this.blinkCd = 0.8;
     if (S.Game) S.Game.elecFieldId = (S.Game.elecFieldId || 0) + 1;
     this.swordPickT = 0.25;
+    if (this.cloudCharge) {
+      this.swordCharge = { polarity: this.cloudCharge.polarity };
+      this.cloudCharge = null;
+      if (S.fx) S.fx.ring(pt.x, pt.y, 8, 130, 0.32, 'rgba(160,220,255,0.9)', 2);
+    }
     this.state = 'idle';
     this.t = 0;
     this.attack = null;
@@ -844,6 +884,8 @@ S.Player = class Player {
     this.chargeDist = 0;
     this.blinkCd = 0;
     this.swordPickT = 0;
+    this.swordCharge = null;
+    this.swordWeaponId = null;
     this.stDelay = Math.max(this.stDelay, 0.2);
     if (this.state === 'charge') {
       this.state = 'idle';
@@ -864,7 +906,7 @@ S.Player = class Player {
   pickSword() {
     if (!this.swordOut) return false;
     if (S.fx) S.fx.burst(this.swordX, this.swordY, 16, 'rgba(196,160,255,0.9)', 240, 2, 0.5);
-    return this.stowSword('拾回末影剑');
+    return this.stowSword(this.swordWeaponId === 'ender_sword' ? '拾回末影剑' : '拾回武器');
   }
 
   takeDamage(dmg, sx, sy, opt) {
@@ -1942,6 +1984,483 @@ S.Boss = class Boss {
 /* =====================================================================
  *  弹道 / 地面陷阱
  * ===================================================================== */
+/* =====================================================================
+ *  雷公电母：双 Boss（随机与灰烬之王二选一）
+ *    - 雷公（近战）命中附加电击并给玩家挂电荷；被云剑格挡时电荷落到云剑上
+ *    - 电母（远程）发射电荷弹生成负电荷电场；异性玩家电荷会被麻痹一次；
+ *      带电荷的剑会被电场吸到随机位置（每个电场一次）
+ * ===================================================================== */
+S.BossDuoMember = class BossDuoMember {
+  constructor(duo, id, name, x, y, hp, dmg, r, poise) {
+    this.duo = duo;
+    this.id = id;
+    this.name = name;
+    this.isThunderDuke = (id === 'lei');
+    this.x = x;
+    this.y = y;
+    this.r = r;
+    this.hpMax = hp;
+    this.hp = hp;
+    this.dmg = dmg;
+    this.poiseMax = poise;
+    this.poise = poise;
+    this.poiseT = 0;
+    this.state = 'idle';
+    this.t = 0;
+    this.cool = 1.0;
+    this.flash = 0;
+    this.barT = 0;
+    this.dead = false;
+    this.deathT = 0;
+    this.active = false;
+    this.vx = 0;
+    this.vy = 0;
+    this.face = Math.PI;
+    this.staggerDur = 2.0;
+    this.act = null;
+  }
+
+  get alive() { return !this.dead; }
+
+  takeDamage(dmg, poiseDmg, sx, sy, opt) {
+    return this.duo.memberTakeDamage(this, dmg, poiseDmg, sx, sy, opt);
+  }
+};
+
+S.BossDuo = class BossDuo {
+  constructor(x, y, floor) {
+    var fl = floor || (S.Game && S.Game.floor) || 1;
+    var hpMul = (S.Difficulty && S.Difficulty.enemyHpMul) ? S.Difficulty.enemyHpMul(fl) : 1;
+    var dmgMul = (S.Difficulty && S.Difficulty.enemyDmgMul) ? S.Difficulty.enemyDmgMul(fl) : 1;
+    var poiseMul = (S.Difficulty && S.Difficulty.enemyPoiseMul) ? S.Difficulty.enemyPoiseMul(fl) : 1;
+
+    this.x = x;
+    this.y = y;
+    this.room = null;
+    this.floor = fl;
+    this.name = '雷公电母';
+    this.killTitle = '雷公电母 已消散';
+    this.killSub = 'THUNDER & LIGHTNING VANQUISHED';
+    this.souls = 650;
+    this.phase = 1;
+    this.active = false;
+    this.state = 'sleep';
+    this.t = 0;
+    this.dead = false;
+    this.deathT = 0;
+    this.introT = 0;
+    this.annihilateT = 0;
+    this.members = [];
+    this.orbs = [];
+    this.bolts = [];
+    this.fields = [];
+
+    var hpLei = Math.max(1, Math.round(900 * hpMul));
+    var hpDian = Math.max(1, Math.round(700 * hpMul));
+    this.members.push(new S.BossDuoMember(this, 'lei', '雷公', x - 110, y, hpLei, 30 * dmgMul, 26, Math.round(140 * poiseMul)));
+    this.members.push(new S.BossDuoMember(this, 'dian', '电母', x + 110, y, hpDian, 26 * dmgMul, 24, Math.round(110 * poiseMul)));
+    this.syncHp();
+  }
+
+  syncHp() {
+    var hp = 0, hpMax = 0;
+    for (var i = 0; i < this.members.length; i++) {
+      hp += Math.max(0, this.members[i].hp);
+      hpMax += this.members[i].hpMax;
+    }
+    this.hp = hp;
+    this.hpMax = hpMax;
+  }
+
+  activate(g) {
+    this.active = true;
+    this.state = 'intro';
+    this.t = 0;
+    this.introT = 3.0;
+    if (S.Audio && S.Audio.roar) S.Audio.roar();
+    if (S.Camera && S.Camera.shake) S.Camera.shake(12, 0.8);
+    if (g && g.msg) g.msg('雷公电母 · 两极显形', 'boss', 3.0);
+    if (S.fx) {
+      S.fx.ring(this.x, this.y, 20, 620, 0.9, 'rgba(150,210,255,0.55)', 4);
+      for (var i = 0; i < 44; i++) {
+        var a = Math.random() * S.TAU;
+        S.fx.spark(this.x, this.y, Math.cos(a) * S.rand(80, 420), Math.sin(a) * S.rand(80, 420),
+          S.rand(0.3, 0.9), 2, i % 2 ? 'rgba(150,215,255,0.95)' : 'rgba(255,170,110,0.9)');
+      }
+    }
+  }
+
+  update(dt, g) {
+    if (this.dead) { this.deathT += dt; return; }
+    this.t += dt;
+
+    if (this.state === 'intro') {
+      this.introT -= dt;
+      if (this.introT <= 0) {
+        this.introT = 0;
+        this.state = 'fight';
+        for (var i = 0; i < this.members.length; i++) this.members[i].active = true;
+        if (S.Camera && S.Camera.shake) S.Camera.shake(8, 0.4);
+      }
+      return;
+    }
+
+    if (this.state === 'annihilate') {
+      this.annihilateT += dt;
+      if (this.annihilateT >= 2.5) {
+        this.dead = true;
+        this.deathT = 0;
+        this.fields.length = 0;
+        this.bolts.length = 0;
+        if (g && g.onBossKilled) g.onBossKilled(this);
+      }
+      return;
+    }
+
+    if (this.state !== 'fight' && this.state !== 'one_down') return;
+
+    for (var j = 0; j < this.members.length; j++) {
+      var m = this.members[j];
+      if (m.dead) { m.deathT += dt; continue; }
+      this.updateMember(m, dt, g);
+    }
+    this.updateBolts(dt, g);
+    this.updateFields(dt, g);
+    this.syncHp();
+  }
+
+  updateMember(m, dt, g) {
+    var p = g.player;
+    m.t += dt;
+    m.flash = Math.max(0, m.flash - dt * 4);
+    m.barT = Math.max(0, m.barT - dt);
+    m.cool -= dt;
+    if (m.poise < m.poiseMax) {
+      m.poiseT -= dt;
+      if (m.poiseT <= 0) m.poise = Math.min(m.poiseMax, m.poise + 14 * dt);
+    }
+    if (m.state === 'stagger') {
+      m.vx *= Math.pow(0.01, dt);
+      m.vy *= Math.pow(0.01, dt);
+      if (m.t > m.staggerDur) {
+        m.state = 'chase';
+        m.t = 0;
+        m.poise = m.poiseMax;
+        m.cool = 0.4;
+      }
+      this.moveMember(m, dt);
+      return;
+    }
+    if (!p || !p.alive) { this.moveMember(m, dt); return; }
+    if (m.id === 'lei') this.updateLei(m, dt, g, p);
+    else this.updateDian(m, dt, g, p);
+    this.moveMember(m, dt);
+  }
+
+  moveMember(m, dt) {
+    if (this.room) {
+      m.x = S.clamp(m.x, this.room.x0 + m.r, this.room.x1 - m.r);
+      m.y = S.clamp(m.y, this.room.y0 + m.r, this.room.y1 - m.r);
+    }
+    S.World.moveCircle(m, m.vx * dt, m.vy * dt);
+    if (this.room) {
+      m.x = S.clamp(m.x, this.room.x0 + m.r, this.room.x1 - m.r);
+      m.y = S.clamp(m.y, this.room.y0 + m.r, this.room.y1 - m.r);
+    }
+  }
+
+  /* ---------------- 雷公：近战 ---------------- */
+  updateLei(m, dt, g, p) {
+    var d = S.dist(m.x, m.y, p.x, p.y);
+    var ang = Math.atan2(p.y - m.y, p.x - m.x);
+    m.face = ang;
+
+    if (m.state === 'windup') {
+      m.vx = S.approach(m.vx, 0, 1400 * dt);
+      m.vy = S.approach(m.vy, 0, 1400 * dt);
+      if (m.t >= 0.55) {
+        m.state = 'strike';
+        m.t = 0;
+        if (S.fx) S.fx.swing(m.x, m.y, m.face, 1.9, 120, 0.22, 'rgba(160,215,255,0.9)');
+        S.Audio.slash(false);
+        if (p.alive && S.dist(m.x, m.y, p.x, p.y) <= 118 + p.r) {
+          var dealt = p.takeDamage(Math.round(m.dmg), m.x, m.y, { source: m, heavy: true, thunder: true });
+          if (dealt > 0) {
+            /* 命中附加电击 + 给玩家挂随机电荷 */
+            p.takeDamage(10, m.x, m.y, { source: m, electric: true, unblockable: true });
+            p.charge = { polarity: (Math.random() < 0.5 ? 1 : -1), t: 10 };
+            if (S.fx) S.fx.burst(p.x, p.y, 12, 'rgba(150,215,255,0.9)', 260, 1.8, 0.4);
+            if (g.addElecArc) g.addElecArc(m.x, m.y, p.x, p.y);
+            if (g.addFloater) g.addFloater(p.x, p.y - 42,
+              '雷击 · 电荷' + (p.charge.polarity > 0 ? ' +' : ' −'),
+              'rgba(150,215,255,0.95)');
+          }
+        }
+      }
+      return;
+    }
+    if (m.state === 'strike') {
+      m.vx *= Math.pow(0.02, dt);
+      m.vy *= Math.pow(0.02, dt);
+      if (m.t > 0.22) { m.state = 'recover'; m.t = 0; }
+      return;
+    }
+    if (m.state === 'recover') {
+      m.vx *= Math.pow(0.02, dt);
+      m.vy *= Math.pow(0.02, dt);
+      if (m.t > 0.5) { m.state = 'chase'; m.t = 0; m.cool = Math.max(m.cool, 0.9); }
+      return;
+    }
+    if (d > 100) {
+      m.vx = S.approach(m.vx, Math.cos(ang) * 155, 900 * dt);
+      m.vy = S.approach(m.vy, Math.sin(ang) * 155, 900 * dt);
+    } else {
+      m.vx = S.approach(m.vx, 0, 1500 * dt);
+      m.vy = S.approach(m.vy, 0, 1500 * dt);
+    }
+    if (m.cool <= 0 && d < 125) { m.state = 'windup'; m.t = 0; m.cool = 2.0; }
+  }
+
+  /* ---------------- 电母：远程 + 电场 ---------------- */
+  updateDian(m, dt, g, p) {
+    var d = S.dist(m.x, m.y, p.x, p.y);
+    var ang = Math.atan2(p.y - m.y, p.x - m.x);
+    m.face = ang;
+
+    if (m.state === 'windup') {
+      m.vx = S.approach(m.vx, 0, 1500 * dt);
+      m.vy = S.approach(m.vy, 0, 1500 * dt);
+      if (m.t >= 0.7) {
+        m.state = 'recover';
+        m.t = 0;
+        m.cool = 3.2;
+        this.fireBolt(m, g, p);
+      }
+      return;
+    }
+    if (m.state === 'recover') {
+      m.vx *= Math.pow(0.02, dt);
+      m.vy *= Math.pow(0.02, dt);
+      if (m.t > 0.45) { m.state = 'chase'; m.t = 0; }
+      return;
+    }
+
+    var ideal = 300;
+    var dir = d < ideal - 70 ? -1 : (d > ideal + 70 ? 1 : 0);
+    var strafe = Math.sin(this.t * 1.4) > 0 ? 1 : -1;
+    var tvx = Math.cos(ang) * dir * 115 + Math.cos(ang + Math.PI / 2) * strafe * 65;
+    var tvy = Math.sin(ang) * dir * 115 + Math.sin(ang + Math.PI / 2) * strafe * 65;
+    m.vx = S.approach(m.vx, tvx, 800 * dt);
+    m.vy = S.approach(m.vy, tvy, 800 * dt);
+    if (m.cool <= 0) { m.state = 'windup'; m.t = 0; m.cool = 3.2; }
+  }
+
+  fireBolt(m, g, p) {
+    if (!p || !p.alive) return;
+    var tx = p.x + S.rand(-30, 30);
+    var ty = p.y + S.rand(-30, 30);
+    this.bolts.push({ x: m.x, y: m.y - 24, tx: tx, ty: ty, t: 0, dur: 0.75 });
+    if (S.fx) S.fx.ring(m.x, m.y, 10, 90, 0.3, 'rgba(160,215,255,0.8)', 2);
+    S.Audio.tone ? S.Audio.tone(880, 0.15, 'triangle', 0.08, 620) : null;
+  }
+
+  updateBolts(dt, g) {
+    for (var i = this.bolts.length - 1; i >= 0; i--) {
+      var b = this.bolts[i];
+      b.t += dt;
+      if (b.t >= b.dur) {
+        this.spawnField(b.tx, b.ty);
+        this.bolts.splice(i, 1);
+      }
+    }
+  }
+
+  spawnField(x, y) {
+    this.fields.push({
+      x: x, y: y, r: 160, t: 6, tickT: 0.5,
+      polarity: -1, stunDone: false, swordDone: false, cloudDone: false
+    });
+    if (S.fx) {
+      S.fx.ring(x, y, 10, 230, 0.5, 'rgba(150,210,255,0.8)', 3);
+      S.fx.burst(x, y, 18, 'rgba(150,210,255,0.9)', 300, 2.2, 0.5);
+    }
+    if (S.Audio && S.Audio.tone) S.Audio.tone(160, 0.3, 'sine', 0.1, 90);
+  }
+
+  updateFields(dt, g) {
+    var p = g.player;
+    for (var i = this.fields.length - 1; i >= 0; i--) {
+      var f = this.fields[i];
+      f.t -= dt;
+      if (f.t <= 0) { this.fields.splice(i, 1); continue; }
+      f.tickT -= dt;
+      if (f.tickT > 0) continue;
+      f.tickT += 0.5;
+      if (!p || !p.alive) continue;
+
+      var d = S.dist(p.x, p.y, f.x, f.y);
+      if (d <= f.r) {
+        p.takeDamage(6, f.x, f.y, { electric: true });
+        if (g.addElecArc) g.addElecArc(f.x, f.y, p.x, p.y);
+        if (p.charge && p.charge.polarity !== f.polarity && !f.stunDone) {
+          f.stunDone = true;
+          var k = 1 - Math.min(1, d / f.r);
+          var stun = 0.5 + 1.1 * k;
+          if (p.state === 'charge') p.throwSword();
+          p.state = 'idle';
+          p.t = 0;
+          p.attack = null;
+          p.blocking = false;
+          p.stunT = Math.max(p.stunT, stun);
+          p.charge = null;
+          if (S.fx) S.fx.ring(p.x, p.y, 10, 150, 0.4, 'rgba(190,235,255,0.95)', 3);
+          if (g.addFloater) g.addFloater(p.x, p.y - 46, '异性相吸 · 麻痹', 'rgba(190,235,255,0.95)');
+        }
+
+        /* 云剑蓄电：玩家在电场内时，电场把当前装备的武器吸走（每个电场一次），效果等同掷剑 */
+        if (p.cloudCharge && !f.cloudDone && !p.swordOut) {
+          var cloudRun = (g && g.run) ? g.run : null;
+          if (cloudRun && typeof cloudRun.hasItem === 'function' && cloudRun.hasItem('cloud_sword')) {
+            f.cloudDone = true;
+            var yx = f.x, yy = f.y;
+            for (var yk = 0; yk < 20; yk++) {
+              var ya = Math.random() * S.TAU;
+              var yr = Math.random() * (f.r - 24);
+              var ypx = f.x + Math.cos(ya) * yr;
+              var ypy = f.y + Math.sin(ya) * yr;
+              if (!S.World.circleHitsWall || !S.World.circleHitsWall(ypx, ypy, 12)) { yx = ypx; yy = ypy; break; }
+            }
+            if (g.addElecArc) g.addElecArc(p.x, p.y, yx, yy);
+            p.cloudCharge = null;
+            p.state = 'idle';
+            p.t = 0;
+            p.attack = null;
+            p.attackHits = null;
+            p.useItem = null;
+            p.blocking = false;
+            p.swordOut = true;
+            p.swordWeaponId = cloudRun.equippedWeapon || 'default_blade';
+            p.swordX = yx;
+            p.swordY = yy;
+            p.swordPickT = 0.25;
+            p.blinkCd = 0.8;
+            if (S.fx) {
+              S.fx.burst(yx, yy, 18, 'rgba(200,240,255,0.95)', 280, 2.2, 0.55);
+              S.fx.ring(yx, yy, 10, 160, 0.4, 'rgba(170,220,255,0.85)', 3);
+            }
+            if (S.Camera && S.Camera.shake) S.Camera.shake(5, 0.2);
+            if (g.addFloater) g.addFloater(yx, yy - 30, '武器被电场吸走', 'rgba(190,235,255,0.95)');
+          }
+        }
+      }
+
+      if (p.swordOut && p.swordCharge && !f.swordDone) {
+        var sd = S.dist(p.swordX, p.swordY, f.x, f.y);
+        if (sd <= f.r) {
+          f.swordDone = true;
+          var sx = f.x, sy = f.y;
+          for (var k2 = 0; k2 < 20; k2++) {
+            var ra = Math.random() * S.TAU;
+            var rr = Math.random() * (f.r - 24);
+            var px = f.x + Math.cos(ra) * rr;
+            var py = f.y + Math.sin(ra) * rr;
+            if (!S.World.circleHitsWall || !S.World.circleHitsWall(px, py, 12)) { sx = px; sy = py; break; }
+          }
+          if (g.addElecArc) g.addElecArc(p.swordX, p.swordY, sx, sy);
+          p.swordX = sx;
+          p.swordY = sy;
+          p.swordPickT = 0.25;
+          p.swordCharge = null;
+          if (S.fx) S.fx.burst(sx, sy, 16, 'rgba(170,220,255,0.95)', 260, 2, 0.5);
+          if (g.addFloater) g.addFloater(sx, sy - 30, '剑被电场吸引', 'rgba(170,220,255,0.95)');
+        }
+      }
+    }
+  }
+
+  /* ---------------- 受击 / 死亡 ---------------- */
+  memberTakeDamage(m, dmg, poiseDmg, sx, sy, opt) {
+    if (!m || m.dead || !m.active) return 0;
+    opt = opt || {};
+    var finalDmg = Math.max(1, Math.round(dmg * 0.92));
+    m.hp -= finalDmg;
+    m.flash = 1;
+    m.barT = 5;
+    m.poise = Math.max(0, m.poise - (poiseDmg || 0));
+    m.poiseT = 3;
+    if (S.fx) S.fx.burst(m.x, m.y, 9, 'rgba(170,36,30,0.85)', 300, 2.2, 0.5);
+    if (m.hp <= 0) {
+      m.hp = 0;
+      this.killMember(m, S.Game);
+      return finalDmg;
+    }
+    if (m.poise <= 0 && m.state !== 'stagger') {
+      m.state = 'stagger';
+      m.t = 0;
+      m.staggerDur = 2.0;
+      m.act = null;
+    }
+    this.syncHp();
+    return finalDmg;
+  }
+
+  killMember(m, g) {
+    if (m.dead) return;
+    m.dead = true;
+    m.deathT = 0;
+    m.state = 'dead';
+    m.vx = 0;
+    m.vy = 0;
+    this.orbs.push({ x: m.x, y: m.y, polarity: (m.id === 'lei' ? 1 : -1), t: 0 });
+    if (S.fx) {
+      S.fx.burst(m.x, m.y, 30, m.id === 'lei' ? 'rgba(255,170,110,0.95)' : 'rgba(150,215,255,0.95)', 380, 2.6, 0.7);
+      S.fx.ring(m.x, m.y, 16, 320, 0.6, m.id === 'lei' ? 'rgba(255,180,120,0.8)' : 'rgba(160,220,255,0.8)', 3);
+    }
+    if (S.Camera && S.Camera.shake) S.Camera.shake(12, 0.5);
+    if (S.Audio && S.Audio.tone) S.Audio.tone(120, 0.5, 'sine', 0.12);
+    var alive = 0;
+    for (var i = 0; i < this.members.length; i++) if (!this.members[i].dead) alive++;
+    this.syncHp();
+    if (alive === 0) {
+      this.state = 'annihilate';
+      this.annihilateT = 0;
+      this.bolts.length = 0;
+      this.fields.length = 0;
+      if (g && g.msg) g.msg('两极相消 · 雷公电母归于寂静', 'boss', 3.0);
+    } else {
+      this.state = 'one_down';
+      if (g && g.msg) g.msg(m.name + ' 化为' + (m.id === 'lei' ? '正' : '负') + '电荷', 'boss', 2.4);
+    }
+  }
+
+  /* 供玩家处决 / 弹反等逻辑使用 */
+  getMemberAt(x, y, pad) {
+    for (var i = 0; i < this.members.length; i++) {
+      var m = this.members[i];
+      if (m.dead || !m.active) continue;
+      if (S.dist(x, y, m.x, m.y) <= (pad || 0) + m.r) return m;
+    }
+    return null;
+  }
+
+  /* 兼容单 Boss 的“群体受击”调用：转发给最近的存活成员 */
+  takeDamage(dmg, poiseDmg, sx, sy, opt) {
+    var best = null, bd = 1e9;
+    for (var i = 0; i < this.members.length; i++) {
+      var m = this.members[i];
+      if (m.dead || !m.active) continue;
+      var d = S.dist(sx, sy, m.x, m.y);
+      if (d < bd) { bd = d; best = m; }
+    }
+    if (best) return best.takeDamage(dmg, poiseDmg, sx, sy, opt);
+    return 0;
+  }
+
+  draw(ctx) {
+    if (S.Renderer && S.Renderer.drawBossDuo) S.Renderer.drawBossDuo(ctx, this);
+  }
+};
+
 S.Projectile = class Projectile {
   constructor(x, y, angle, speed, dmg, opts) {
     opts = opts || {};

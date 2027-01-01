@@ -293,6 +293,9 @@ S.HUD = {
     /* 底部 Boss 血条与韧性条（带延迟掉血残影、破韧倒计时与二阶段余焰框） */
     if (game.boss && game.bossActive && !game.bossDefeated) {
       var boss = game.boss;
+      if (boss.members) {
+        this.drawDuoBossBars(ctx, boss, game);
+      } else {
       var bw = 820, bh = 18;
       var bx = (S.W - bw) / 2, by = S.H - 72;
       var p2 = boss.phase === 2;
@@ -352,6 +355,7 @@ S.HUD = {
       ctx.fillStyle = 'rgba(238,218,184,0.94)';
       ctx.fillText(boss.name, S.W / 2, by - 14);
       ctx.textAlign = 'left';
+      }
     }
 
     /* 交互提示（打开面板时不显示） */
@@ -484,6 +488,62 @@ S.HUD = {
     ctx.fillStyle = detailed ? 'rgba(196,178,144,0.64)' : 'rgba(196,178,144,0.48)';
     ctx.fillText(text, S.W - 22, S.H - 16);
     ctx.restore();
+  },
+
+  /* 雷公电母：双 Boss 独立血条 */
+  drawDuoBossBars: function (ctx, duo, game) {
+    var n = duo.members.length;
+    var gap = 16;
+    var bw = 400;
+    var bh = 14;
+    var totalW = n * bw + (n - 1) * gap;
+    var x0 = (S.W - totalW) / 2;
+    var by = S.H - 58;
+    for (var i = 0; i < n; i++) {
+      var m = duo.members[i];
+      var bx = x0 + i * (bw + gap);
+      var isLei = m.id === 'lei';
+      S.drawFiligreeFrame(ctx, bx - 5, by - 5, bw + 10, bh + 10, {
+        bg: 'rgba(6,6,10,0.76)',
+        border: m.dead ? 'rgba(90,92,104,0.42)' : (isLei ? 'rgba(255,172,112,0.62)' : 'rgba(150,212,255,0.62)'),
+        corner: m.dead ? 'rgba(120,122,132,0.6)' : (isLei ? '#ffd2a2' : '#c4e9ff'),
+        diamond: 3
+      });
+      var ratio = m.hpMax > 0 ? S.clamp(m.hp / m.hpMax, 0, 1) : 0;
+      ctx.fillStyle = 'rgba(28,30,40,0.9)';
+      ctx.fillRect(bx, by, bw, bh);
+      var grd = ctx.createLinearGradient(bx, by, bx, by + bh);
+      if (isLei) {
+        grd.addColorStop(0, '#ffb874');
+        grd.addColorStop(0.55, '#d07a2e');
+        grd.addColorStop(1, '#7c3a10');
+      } else {
+        grd.addColorStop(0, '#a9dcff');
+        grd.addColorStop(0.55, '#4f96d8');
+        grd.addColorStop(1, '#1d4a80');
+      }
+      ctx.fillStyle = grd;
+      ctx.fillRect(bx, by, bw * ratio, bh);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fillRect(bx, by, bw * ratio, 3);
+
+      /* 韧性细条 */
+      var pr2 = m.poiseMax > 0 ? S.clamp(m.poise / m.poiseMax, 0, 1) : 0;
+      ctx.fillStyle = 'rgba(52,44,28,0.86)';
+      ctx.fillRect(bx, by + bh + 4, bw, 5);
+      ctx.fillStyle = m.state === 'stagger' ? 'rgba(255,232,150,0.92)' : 'rgba(214,178,112,0.78)';
+      ctx.fillRect(bx, by + bh + 4, bw * pr2, 5);
+
+      ctx.textAlign = 'center';
+      ctx.font = '600 14px ' + S.UI_FONT;
+      ctx.fillStyle = m.dead ? 'rgba(150,152,162,0.72)' : (isLei ? '#ffd8b0' : '#d2eeff');
+      ctx.fillText(m.name + (m.dead ? ' · 已陨落' : ''), bx + bw / 2, by - 10);
+    }
+    ctx.textAlign = 'center';
+    ctx.font = '600 18px ' + S.SERIF;
+    ctx.fillStyle = 'rgba(238,220,190,0.94)';
+    ctx.fillText(duo.name, S.W / 2, by - 30);
+    ctx.textAlign = 'left';
   },
 
   drawMinimap: function (ctx, game, biome) {

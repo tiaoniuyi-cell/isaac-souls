@@ -33,6 +33,7 @@ S.Game = {
   banner: null,
   bossActive: false,
   bossDefeated: false,
+  forceBossKind: null,
   currentRoom: null,
   sealedRoom: null,
   elecFieldId: 0,
@@ -311,6 +312,12 @@ S.Game = {
       p0.chargeDist = 0;
       p0.blinkCd = 0;
       p0.swordPickT = 0;
+      /* 换层时清掉雷公电母相关电荷 / 云剑失手状态 */
+      p0.charge = null;
+      p0.cloudCharge = null;
+      p0.swordCharge = null;
+      p0.stunT = 0;
+      p0.swordWeaponId = null;
     }
 
     this.enemies = [];
@@ -320,7 +327,18 @@ S.Game = {
       en.room = sp.room;
       this.enemies.push(en);
     }
-    this.boss = new S.Boss(S.World.bossSpawn.x, S.World.bossSpawn.y, this.floor);
+    var bossKind = 'ash';
+    if (this.forceBossKind === 'ash' || this.forceBossKind === 'duo') {
+      bossKind = this.forceBossKind;
+    } else if (S.BossDuo && S.RNG && S.RNG.derive) {
+      var bossRng = S.RNG.derive('boss', this.floor);
+      bossKind = (bossRng.range(0, 1) < 0.5) ? 'duo' : 'ash';
+    }
+    if (bossKind === 'duo' && S.BossDuo) {
+      this.boss = new S.BossDuo(S.World.bossSpawn.x, S.World.bossSpawn.y, this.floor);
+    } else {
+      this.boss = new S.Boss(S.World.bossSpawn.x, S.World.bossSpawn.y, this.floor);
+    }
     this.boss.room = S.World.bossRoom;
     this.projectiles = [];
     this.hazards = [];
@@ -610,7 +628,8 @@ S.Game = {
         floor: this.floor
       });
     }
-    this.showBanner('灰烬之王 已陨落', 'HEIR OF FIRE DESTROYED', '#f2d08e', 'rgba(255,156,64,0.52)', 3.6);
+    this.showBanner(b.killTitle || '灰烬之王 已陨落', b.killSub || 'HEIR OF FIRE DESTROYED',
+      '#f2d08e', 'rgba(255,156,64,0.52)', 3.6);
 
     var br = S.World.bossRoom;
     var cur = S.Biomes.get(this.biomeId);
@@ -648,7 +667,7 @@ S.Game = {
 
   onParry: function (source) {
     if (source) {
-      if (source === this.boss) {
+      if (source === this.boss || (this.boss && this.boss.members && this.boss.members.indexOf(source) >= 0)) {
         source.state = 'stagger';
         source.t = 0;
         source.poise = 0;
@@ -686,7 +705,14 @@ S.Game = {
       if (d < 125 && d < bd) { bd = d; best = e; }
     }
     var b = this.boss;
-    if (b && !b.dead && b.active && b.state === 'stagger') {
+    if (b && !b.dead && b.members) {
+      for (var mi = 0; mi < b.members.length; mi++) {
+        var mm = b.members[mi];
+        if (mm.dead || !mm.active || mm.state !== 'stagger') continue;
+        var dm = S.dist(p.x, p.y, mm.x, mm.y);
+        if (dm < 165 && dm < bd) { bd = dm; best = mm; }
+      }
+    } else if (b && !b.dead && b.active && b.state === 'stagger') {
       var db = S.dist(p.x, p.y, b.x, b.y);
       if (db < 165 && db < bd) { bd = db; best = b; }
     }
@@ -1166,7 +1192,11 @@ S.Game = {
     }
 
     if (this.boss && this.bossActive) {
-      if (this.bossHpGhost > this.boss.hp) {
+      if (this.boss.members) {
+        /* 双 Boss：血条残影由 HUD 按成员分别绘制，这里只同步总血量 */
+        this.bossHpGhost = this.boss.hp;
+        this.bossHpGhostWait = 0;
+      } else if (this.bossHpGhost > this.boss.hp) {
         if (this.bossHpGhostWait > 0) this.bossHpGhostWait -= dt;
         else this.bossHpGhost = Math.max(this.boss.hp, this.bossHpGhost - 180 * dt);
       } else {
@@ -1401,7 +1431,15 @@ S.Game = {
     var p = this.player;
     var actors = [];
     for (var i = 0; i < this.enemies.length; i++) if (!this.enemies[i].dead) actors.push(this.enemies[i]);
-    if (this.boss && !this.boss.dead) actors.push(this.boss);
+    if (this.boss && !this.boss.dead) {
+      if (this.boss.members) {
+        for (var bi = 0; bi < this.boss.members.length; bi++) {
+          if (!this.boss.members[bi].dead) actors.push(this.boss.members[bi]);
+        }
+      } else {
+        actors.push(this.boss);
+      }
+    }
 
     for (i = 0; i < actors.length; i++) {
       for (var j = i + 1; j < actors.length; j++) {
@@ -1425,7 +1463,7 @@ S.Game = {
         var ov2 = e.r + p.r - d2;
         if (ov2 > 0) {
           var nx2 = dx2 / d2, ny2 = dy2 / d2;
-          var heavy = e === this.boss ? 0.92 : 0.62;
+          var heavy = (e === this.boss || (this.boss && this.boss.members && this.boss.members.indexOf(e) >= 0)) ? 0.92 : 0.62;
           S.World.moveCircle(p, -nx2 * ov2 * heavy, -ny2 * ov2 * heavy);
           S.World.moveCircle(e, nx2 * ov2 * (1 - heavy), ny2 * ov2 * (1 - heavy));
         }
@@ -1435,7 +1473,16 @@ S.Game = {
 
   playerHitArc: function (p, angle, range, arc, dmg, poiseDmg, hits) {
     var targets = this.enemies.slice();
-    if (this.boss && !this.boss.dead) targets.push(this.boss);
+    if (this.boss && !this.boss.dead) {
+      if (this.boss.members) {
+        for (var mi = 0; mi < this.boss.members.length; mi++) {
+          var mm = this.boss.members[mi];
+          if (!mm.dead && mm.active) targets.push(mm);
+        }
+      } else {
+        targets.push(this.boss);
+      }
+    }
     for (var i = 0; i < targets.length; i++) {
       var t = targets[i];
       if (t.dead) continue;

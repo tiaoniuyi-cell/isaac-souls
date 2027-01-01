@@ -4,9 +4,9 @@
  * ===================================================================== */
 var S = (window.S = window.S || {});
 
-S.VERSION = '0.6.0';
+S.VERSION = '0.7.0';
 S.VERSION_DATE = '2027-01-01';
-S.VERSION_TAG = 'Ender & Coulomb';
+S.VERSION_TAG = 'Thunder & Lightning';
 S.versionLabel = function () { return 'v' + S.VERSION; };
 
 S.SERIF = '"Palatino Linotype", "Baskerville Old Face", "Book Antiqua", "Garamond", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "Songti SC", "FangSong", "STSong", serif';

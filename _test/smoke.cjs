@@ -170,19 +170,21 @@ function killCurrentBoss() {
 try {
   const canvas = document.createElement('canvas');
   game.init(canvas);
+  /* 旧有 Boss 相关测试固定使用灰烬之王；雷公电母在专用测试组中单独强制 */
+  game.forceBossKind = 'ash';
 
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.6.0', '当前发布版本号为 0.6.0（' + S.VERSION + '）');
+  assert(S.VERSION === '0.7.0', '当前发布版本号为 0.7.0（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
   assert(S.VERSION_DATE === '2027-01-01', '版本日期为 2027-01-01（' + S.VERSION_DATE + '）');
-  assert(S.versionLabel() === 'v0.6.0' && S.versionLabel() === 'v' + S.VERSION,
-    '版本显示标签为 v0.6.0（' + S.versionLabel() + '）');
+  assert(S.versionLabel() === 'v0.7.0' && S.versionLabel() === 'v' + S.VERSION,
+    '版本显示标签为 v0.7.0（' + S.versionLabel() + '）');
   const changelogPath = path.join(ROOT, 'CHANGELOG.md');
   const changelogText = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
-  assert(changelogText.indexOf('## [v0.6.0]') >= 0 && changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
+  assert(changelogText.indexOf('## [v0.7.0]') >= 0 && changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
     'CHANGELOG.md 包含当前版本条目（v' + S.VERSION + '）');
   assert(S.Biomes && S.World && S.Renderer && S.HUD && S.Game && S.Player && S.Boss,
     '全部核心旧模块正确挂载至 window.S');
@@ -2521,6 +2523,179 @@ try {
   assert(fieldCharge.hp < fcHp && fieldPlain.hp < fpPlainHp, '电场对范围内敌人造成电击伤害');
   assert(fieldCharge.paralyzeT > 0, '带电敌人被电场眩晕');
   assert(fieldPlain.paralyzeT === 0, '未带电敌人不会被电场眩晕');
+
+  /* 12. 雷公电母双 Boss（随机 Boss 的另一分支） */
+  console.log('【v0.5.0-12. 雷公电母双 Boss】');
+  game.forceBossKind = 'duo';
+  game.startRun('lothric', 'vagabond', 9401);
+  clearKeys();
+  const duo = game.boss;
+  assert(duo && duo.members && duo.members.length === 2, '雷公电母为双 Boss（两名成员）');
+  assert(duo.members[0].name === '雷公' && duo.members[1].name === '电母', '双 Boss 名称为雷公 / 电母');
+  assert(duo.members[0].hpMax > 0 && duo.members[1].hpMax > 0 &&
+    duo.members[0].hpMax !== duo.members[1].hpMax, '两名 Boss 拥有独立血量');
+
+  putPlayerIn(W.bossRoom, -260, 0);
+  game.startBossFight();
+  assert(duo.state === 'intro' && duo.introT > 0, '进入 Boss 房播放两极电荷登场动画');
+  let introFrames = 0;
+  while (duo.state === 'intro' && introFrames < 240) {
+    game.player.invuln = 1;
+    game.update(1 / 60);
+    S.Input.endFrame();
+    introFrames++;
+  }
+  assert(duo.state === 'fight' && duo.members[0].active && duo.members[1].active,
+    '登场动画结束后两只 Boss 进入战斗');
+
+  /* 雷公近战命中：额外电击 + 玩家挂电荷 */
+  const lei = duo.members[0];
+  const dian = duo.members[1];
+  const dp = game.player;
+  dian.state = 'stagger'; dian.staggerDur = 99; dian.t = 0;
+  dp.x = lei.x - 70;
+  dp.y = lei.y;
+  dp.face = 0;
+  dp.invuln = 0;
+  dp.hp = dp.hpMax;
+  const hpBeforeLei = dp.hp;
+  lei.state = 'windup';
+  lei.t = 0.56;
+  duo.updateMember(lei, 1 / 60, game);
+  assert(dp.hp < hpBeforeLei, '雷公近战命中玩家造成伤害');
+  assert(dp.charge && (dp.charge.polarity === 1 || dp.charge.polarity === -1), '雷公命中后玩家获得随机电荷');
+
+  /* 云剑格挡雷公：电荷落到云剑上、玩家不受伤害 */
+  game.run.addItem('cloud_sword');
+  dp.hp = dp.hpMax;
+  dp.invuln = 0;
+  dp.state = 'attack';
+  dp.t = 0.06;
+  dp.attack = S.ATTACKS.light;
+  dp.attackHits = [];
+  dp.face = 0;
+  dp.charge = null;
+  dp.cloudCharge = null;
+  const hpBeforeBlock = dp.hp;
+  lei.state = 'windup';
+  lei.t = 0.56;
+  duo.updateMember(lei, 1 / 60, game);
+  assert(dp.hp === hpBeforeBlock, '云剑格挡雷公攻击免伤');
+  assert(dp.cloudCharge && dp.cloudCharge.t > 0, '云剑格挡后电荷蓄在云剑上');
+
+  /* 云剑蓄电 + 玩家在电场内：当前装备的武器被电场吸走（每个电场一次），效果等同掷剑 */
+  dp.state = 'idle';
+  dp.x = W.bossRoom.cx;
+  dp.y = W.bossRoom.cy;
+  dp.invuln = 1;
+  dp.swordOut = false;
+  dp.swordWeaponId = null;
+  lei.state = 'stagger'; lei.staggerDur = 99; lei.t = 0;
+  dian.state = 'stagger'; dian.staggerDur = 99; dian.t = 0;
+  duo.fields.length = 0;
+  const yankField = { x: dp.x, y: dp.y, r: 160, t: 6, tickT: 0.5, polarity: -1, stunDone: true, swordDone: false, cloudDone: false };
+  duo.fields.push(yankField);
+  game.hitstop = 0;
+  for (let i = 0; i < 120 && !yankField.cloudDone; i++) { dp.invuln = 1; game.update(1 / 60); S.Input.endFrame(); }
+  assert(yankField.cloudDone && dp.swordOut && dp.cloudCharge === null && dp.swordWeaponId,
+    '云剑蓄电时玩家在电场内，手上的武器被电场吸走');
+  assert(S.dist(dp.swordX, dp.swordY, yankField.x, yankField.y) <= yankField.r,
+    '被吸走的武器落在电场随机位置');
+  let cloudDropRenderOk = true;
+  try { game.draw(); } catch (e) { cloudDropRenderOk = false; }
+  assert(cloudDropRenderOk, '武器被吸走状态渲染无报错');
+  /* 剑离手期间无法攻击 / 格挡 */
+  dp.state = 'idle';
+  dp.x = yankField.x;
+  dp.y = yankField.y + 130;
+  dp.invuln = 1;
+  game.statusOpen = false;
+  S.Input.mouse.x = S.W / 2;
+  S.Input.mouse.y = S.H / 2;
+  S.Input.mouse.leftHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(dp.state !== 'attack', '武器被吸走后无法攻击');
+  S.Input.keys['ShiftLeft'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(dp.state !== 'guard' && !dp.blocking, '武器被吸走后无法格挡');
+  clearKeys();
+  /* 走近掉落的武器拾回 */
+  dp.x = dp.swordX;
+  dp.y = dp.swordY;
+  dp.swordPickT = 0;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(dp.swordOut === false, '走近掉落的武器即可拾回');
+
+  /* 云剑电荷在下一次掷剑时转移到剑上 */
+  game.run.addItem('ender_sword');
+  dp.swordOut = false;
+  dp.cloudCharge = { polarity: 1, t: 15 };
+  dp.state = 'idle';
+  dp.face = 0;
+  dp.chargeDist = 100;
+  dp.throwSword();
+  assert(dp.swordCharge && !dp.cloudCharge, '掷出末影剑时云剑电荷转移到剑上');
+
+  /* 电母电场：异性电荷眩晕一次并消耗；同极不眩晕 */
+  dian.state = 'stagger'; dian.staggerDur = 99; dian.t = 0;
+  lei.state = 'stagger'; lei.staggerDur = 99; lei.t = 0;
+  dp.x = W.bossRoom.cx;
+  dp.y = W.bossRoom.cy;
+  dp.invuln = 1;
+  dp.stunT = 0;
+  dp.charge = { polarity: 1, t: 10 };
+  duo.fields.length = 0;
+  duo.spawnField(dp.x, dp.y);
+  game.hitstop = 0;
+  for (let i = 0; i < 40; i++) { dp.invuln = 1; game.update(1 / 60); S.Input.endFrame(); }
+  assert(dp.stunT > 0, '玩家带正电荷进入负电场被眩晕');
+  assert(dp.charge === null, '被电场眩晕后玩家电荷被消耗');
+  dp.stunT = 0;
+  dp.charge = { polarity: -1, t: 10 };
+  duo.fields.length = 0;
+  duo.spawnField(dp.x, dp.y);
+  game.hitstop = 0;
+  for (let i = 0; i < 40; i++) { dp.invuln = 1; game.update(1 / 60); S.Input.endFrame(); }
+  assert(dp.stunT === 0 && dp.charge, '同极电荷进入电场不会被眩晕');
+
+  /* 剑上电荷会被电场吸到随机位置，且每个电场只生效一次 */
+  dp.charge = null;
+  dp.swordOut = true;
+  dp.swordWeaponId = 'ender_sword';
+  dp.swordCharge = { polarity: 1 };
+  const sfx = dp.x + 300, sfy = dp.y;
+  dp.swordX = sfx - 60;
+  dp.swordY = sfy;
+  const sX0 = dp.swordX, sY0 = dp.swordY;
+  duo.fields.length = 0;
+  const attractField = { x: sfx, y: sfy, r: 160, t: 6, tickT: 0.5, polarity: -1, stunDone: true, swordDone: false };
+  duo.fields.push(attractField);
+  game.hitstop = 0;
+  for (let i = 0; i < 40; i++) { dp.invuln = 1; game.update(1 / 60); S.Input.endFrame(); }
+  assert(attractField.swordDone && dp.swordCharge === null, '带电荷的剑被电场吸引并消耗电荷');
+  assert(dp.swordOut && (dp.swordX !== sX0 || dp.swordY !== sY0), '剑被吸到电场内不同位置');
+
+  /* 两只都死亡后才结算：先死一只不结算，第二只死亡进入湮灭动画后过关 */
+  game.portals.length = 0;
+  game.bossDefeated = false;
+  duo.fields.length = 0;
+  duo.members[0].active = true;
+  duo.members[0].hp = 1;
+  duo.members[0].takeDamage(999, 0, 0, 0, {});
+  assert(!game.bossDefeated && duo.state === 'one_down', '只击杀一只 Boss 不结算并进入单只阶段');
+  duo.members[1].active = true;
+  duo.members[1].hp = 1;
+  duo.members[1].takeDamage(999, 0, 0, 0, {});
+  assert(duo.state === 'annihilate', '两只 Boss 都死亡后进入电荷湮灭动画');
+  game.hitstop = 0;
+  for (let i = 0; i < 190; i++) { dp.invuln = 1; game.update(1 / 60); S.Input.endFrame(); }
+  assert(duo.dead && game.bossDefeated && !game.bossActive, '湮灭动画结束后双 Boss 过关结算');
+  assert(game.portals.length === 2, '双 Boss 结算后正常开启分支传送门');
+
+  game.forceBossKind = 'ash';
 
   /* 清理测试尾部监听器，保持运行环境干净 */
   S.Events.clearRun();

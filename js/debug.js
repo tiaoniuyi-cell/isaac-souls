@@ -485,10 +485,19 @@ var S = (window.S = window.S || {});
       }
 
       if (g.boss && !g.boss.dead && (g.bossActive || (W && room && room === W.bossRoom))) {
-        g.boss.hp = 0;
-        if (typeof g.boss.die === 'function') {
+        if (g.boss.members) {
+          for (var dmi = 0; dmi < g.boss.members.length; dmi++) {
+            var dmem = g.boss.members[dmi];
+            if (dmem.dead) continue;
+            dmem.active = true;
+            dmem.hp = 0;
+            dmem.takeDamage(1, 0, dmem.x, dmem.y, {});
+          }
+        } else if (typeof g.boss.die === 'function') {
+          g.boss.hp = 0;
           g.boss.die(g);
         } else {
+          g.boss.hp = 0;
           g.boss.dead = true;
           g.boss.state = 'dead';
           if (typeof g.onBossKilled === 'function') g.onBossKilled(g.boss);

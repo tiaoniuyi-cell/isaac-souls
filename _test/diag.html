@@ -35,6 +35,8 @@
   var canvas = document.getElementById('game');
   var ctx = canvas.getContext('2d');
   var g = S.Game, W = S.World, B = S.Biomes;
+  /* 自检页固定使用灰烬之王做既有 Boss 检查，雷公电母在下方单独自检 */
+  g.forceBossKind = 'ash';
 
   function step(n) {
     for (var i = 0; i < n; i++) {
@@ -249,6 +251,67 @@
     S.Camera.snap(p.x, p.y, g.bounds());
     step(3);
     rec('亚诺尔隆德三传送门开启', g.portals.length === 3, g.portals.map(function (pt) { return pt.biomeId; }));
+
+    /* 雷公电母双 Boss：登场动画 / 双血条 / 电场 / 湮灭结算 */
+    g.forceBossKind = 'duo';
+    g.startRun('lothric');
+    p = g.player;
+    var dbr = W.bossRoom;
+    p.x = dbr.cx; p.y = dbr.cy - 220;
+    p.invuln = 3;
+    g.currentRoom = dbr;
+    S.Camera.snap(p.x, p.y, g.bounds());
+    step(2);
+    var duo = g.boss;
+    rec('雷公电母双 Boss 生成', duo && duo.members && duo.members.length === 2 &&
+      duo.members[0].name === '雷公' && duo.members[1].name === '电母',
+      duo && duo.members ? duo.members.map(function (m) { return m.name; }) : null);
+    step(30);
+    var introBest = 0;
+    for (var ia = -40; ia <= 40; ia += 8) {
+      for (var ib = -40; ib <= 40; ib += 8) {
+        var ic = px.apply(null, toScreen(dbr.cx + ia, dbr.cy - 24 + ib));
+        if (sum(ic) > introBest) introBest = sum(ic);
+      }
+    }
+    rec('雷公电母登场动画可见', duo.state === 'intro' && introBest > 120, introBest);
+    for (var dstep = 0; dstep < 240 && duo.state === 'intro'; dstep++) step(1);
+    p.invuln = 3;
+    step(4);
+    function areaBest(cx, cy) {
+      var best = 0;
+      for (var ax = -26; ax <= 26; ax += 6) {
+        for (var ay = -60; ay <= 4; ay += 6) {
+          var c = px.apply(null, toScreen(cx + ax, cy + ay));
+          if (sum(c) > best) best = sum(c);
+        }
+      }
+      return best;
+    }
+    var leiBest = areaBest(duo.members[0].x, duo.members[0].y);
+    var dianBest = areaBest(duo.members[1].x, duo.members[1].y);
+    rec('雷公 / 电母渲染可见', leiBest > 150 && dianBest > 150, { lei: leiBest, dian: dianBest });
+    duo.spawnField(dbr.cx, dbr.cy + 60);
+    duo.bolts.push({ x: dbr.cx, y: dbr.cy, tx: dbr.cx, ty: dbr.cy + 60, t: 0.3, dur: 0.75 });
+    step(2);
+    var fieldBest = 0;
+    for (var fa = -60; fa <= 60; fa += 10) {
+      var fc = px.apply(null, toScreen(dbr.cx + fa, dbr.cy + 60));
+      if (sum(fc) > fieldBest) fieldBest = sum(fc);
+    }
+    rec('电母电场渲染可见', fieldBest > 80, fieldBest);
+    var hudPx = px(640, S.H - 50);
+    rec('双 Boss 血条渲染', sum(hudPx) > 60, hudPx);
+    duo.members[0].active = true;
+    duo.members[0].hp = 1;
+    duo.members[0].takeDamage(999, 0, dbr.cx, dbr.cy, {});
+    duo.members[1].active = true;
+    duo.members[1].hp = 1;
+    duo.members[1].takeDamage(999, 0, dbr.cx, dbr.cy, {});
+    p.invuln = 5;
+    for (var an = 0; an < 220; an++) step(1);
+    rec('双 Boss 湮灭后正常结算', duo.dead && g.bossDefeated, { dead: duo.dead, defeated: g.bossDefeated });
+    g.forceBossKind = 'ash';
 
     /* 全部 9 大地图逐一渲染亮度自检 */
     var ids = B.ids();

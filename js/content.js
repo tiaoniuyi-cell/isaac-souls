@@ -551,6 +551,15 @@ S.ConsumableConfig = {
               foe.charge > 0 ? 'rgba(255,140,110,0.95)' : 'rgba(140,190,255,0.95)');
           }
         }
+
+        /* 云剑 + 雷公：被雷公近战命中时，格挡成功会把电荷蓄在云剑上 */
+        if (foe && foe.isThunderDuke && g && g.run && typeof g.run.hasItem === 'function' && g.run.hasItem('cloud_sword')) {
+          player.cloudCharge = { polarity: (Math.random() < 0.5 ? 1 : -1), t: 15 };
+          if (g.addElecArc) g.addElecArc(player.x, player.y, foe.x, foe.y);
+          if (g.addFloater) {
+            g.addFloater(player.x, player.y - 44, '云剑 · 蓄电', 'rgba(150,215,255,0.95)');
+          }
+        }
         payload.prevented = true;
       }
     }
@@ -621,7 +630,7 @@ S.ConsumableConfig = {
           var i;
           if (g) {
             for (i = 0; i < g.enemies.length; i++) if (!g.enemies[i].dead) list.push(g.enemies[i]);
-            if (g.boss && !g.boss.dead && g.boss.active) list.push(g.boss);
+            if (g.boss && !g.boss.dead && g.boss.active && !g.boss.members) list.push(g.boss);
           }
           var next = null;
           var best = 1e9;
