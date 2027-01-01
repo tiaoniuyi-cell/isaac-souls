@@ -32,6 +32,7 @@ S.World = {
   spawns: [],
   items: [],
   item: null,
+  blessingPoint: null,
 
   playerStart: { x: 0, y: 0 },
   bossSpawn: { x: 0, y: 0 },
@@ -194,6 +195,7 @@ S.World = {
     this.spawns = [];
     this.items = [];
     this.item = null;
+    this.blessingPoint = null;
 
     var target = mapRng ? mapRng.int(range.min, range.max) : S.randInt(range.min, range.max);
     var ok = false;
@@ -530,6 +532,7 @@ S.World = {
     /* 宝箱房八角藏宝台中心附近从 'treasure' 池抽取道具或回退生成通用台座 */
     this.items = [];
     this.item = null;
+    this.blessingPoint = null;
     if (this.treasureRoom) {
       var tr = this.treasureRoom;
       var px = tr.cx + (lootRng ? lootRng.range(-32, 32) : (Math.random() * 2 - 1) * 32);
@@ -578,6 +581,18 @@ S.World = {
       }
       this.items = [ped];
       this.item = ped;
+    }
+
+    /* 商店房中央放置赐福点 */
+    if (this.shopRoom) {
+      this.blessingPoint = {
+        x: this.shopRoom.cx,
+        y: this.shopRoom.cy,
+        room: this.shopRoom,
+        r: 22
+      };
+    } else {
+      this.blessingPoint = null;
     }
   },
 

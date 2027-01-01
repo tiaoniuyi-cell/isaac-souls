@@ -1,36 +1,37 @@
 # 《灰烬余火 · Ashes Remain》开发交接文档
 
-> **当前版本**：`v0.4.0`（`2026-12-30` · `Relic Framework`）  
-> **更新日期**：`2026-12-30`  
-> **项目定位**：类以撒（房间制随机地牢 / 分支路线 / 通用道具池）× 类魂（体力管理 / 弹反 / 削韧 / 处决 / 传火与灭火终局）的 2D 斜俯视动作肉鸽  
-> **技术栈**：纯离线 HTML5 Canvas 2D（逻辑 `1280×720` + DPR 自适应物理画布）+ 原生 JS **10 模块严格单向依赖架构**（全局命名空间 `window.S`，零构建工具、100% 兼容双击 `file://` 打开 `index.html`）  
-> **底层契约**：`docs/ARCHITECTURE_v0.4.md`（v0.4.0 架构与 API 接口契约基准）  
+> **当前版本**：`v0.5.0`（`2027-01-01` · `Blessing & Flask`）  
+> **更新日期**：`2027-01-01`  
+> **项目定位**：类以撒（房间制随机地牢 / 分支路线 / 通用道具池）× 类魂（体力管理 / 弹反 / 削韧 / 处决 / 赐福升级 / 采血瓶 / 传火与灭火终局）的 2D 斜俯视动作肉鸽  
+> **技术栈**：纯离线 HTML5 Canvas 2D（逻辑 `1280×720` + DPR 自适应物理画布）+ 原生 JS **11 模块严格单向依赖架构**（全局命名空间 `window.S`，零构建工具、100% 兼容双击 `file://` 打开 `index.html`）  
+> **底层契约**：`docs/ARCHITECTURE_v0.4.md`（v0.4.0 通用道具框架契约）、`docs/ARCHITECTURE_v0.5.md`（v0.5.0 赐福升级、难度缩放钩子与消耗品栏契约）  
 > **版本日志**：完整逐版本记录与发版 4 步流程（含每版本必发 GitHub Release 规范）见 `CHANGELOG.md`（单一版本源在 `js/core.js` 顶部）  
 > **远端仓库**：GitHub `tiaoniuyi-cell/isaac-souls`（`main` 分支，远端含 `v0.2.0.rar` 历史归档包，同步时须保留；每次版本推送后须同步创建对应 `vX.Y.Z` Release）；本地目录未初始化 `.git`（无本地 `git.exe`）。
 
 ---
 
-## 1. v0.4.0 通用道具/武器/法术底层框架总览
+## 1. v0.4.0 ~ v0.5.0 底层框架与赐福/消耗品总览
 
-> 底层硬性约束：在不持有任何道具且装备默认武器 `'default_blade'` 时，4 个出身的 20 项衍生数值、攻击参数、敌人与 Boss 行为与 `v0.3.3` 保持 **100% 零回归一致**。
+> 底层硬性约束：在不升级、不持有消耗品与遗物、装备默认武器 `'default_blade'` 且 `S.Difficulty` 默认返回 `1` 时，4 个出身的 20 项衍生数值、攻击参数、敌人与 Boss 数值及掉魂必须与 `v0.3.3` / `v0.4.0` 保持 **100% 零回归一致**。
 
-### 1.1 10 模块架构与严格加载顺序
+### 1.1 11 模块架构与严格加载顺序
 `index.html`、`_test/shot.html`、`_test/diag.html` 与 `_test/smoke.cjs` 统一按以下固定单向依赖顺序加载：
 
 ```
-1. js/core.js       版本号（0.4.0 / 2026-12-30 / Relic Framework）/ S.RNG 种子流 / 数学颜色 / S.Audio / S.fx / S.Camera / S.Input / S.ATTRIBUTES / S.Stats / S.CLASSES
-2. js/content.js    内容注册表（S.Content）/ 加权道具池（S.Pools）/ 预设条目（default_blade / cloud_sword / debug_ember_orb）
-3. js/effects.js    数值修正管线（S.Mods）/ 事件总线（S.Events）/ 局状态托管与序列化（S.Run）
-4. js/biomes.js     S.Biomes（9 大魂系/艾尔登法环区域配置与分支路线）
-5. js/world.js      S.World（纯地形拓扑、碰撞与宝箱房通用道具台座生成）
-6. js/renderer.js   S.Renderer（2.5D 建筑、HiDPI 预烘焙地板、出身立绘、通用道具台座与韧性条）
-7. js/entities.js   S.ATTACKS / S.Player（recalcStats / getMoveset / KeyQ） / S.ENEMY_STATS / S.Enemy / S.Boss / S.Projectile / S.Hazard
-8. js/hud.js        S.HUD（血条/精力/[Q] 主动道具槽位/小地图/种子显示/状态面板「已持有道具」与加成来源/双结局界面）
-9. js/game.js       S.Game（主循环、7 态状态机、S.Run 托管与旧字段向后兼容代理）
-10. js/debug.js     S.Debug（反引号 ` 开关调试作弊菜单与控制台 API）
+1.  js/core.js       版本号（0.5.0 / 2027-01-01 / Blessing & Flask）/ S.RNG 种子流 / 数学颜色 / S.Audio / S.fx / S.Camera / S.Input（含 wheelDelta）/ S.ATTRIBUTES / S.Stats / S.CLASSES
+2.  js/content.js    S.ConsumableConfig / 内容注册表（S.Content）/ 加权道具池（S.Pools）/ 预设条目（default_blade / cloud_sword / debug_ember_orb / blood_vial / debug_stamina_tonic）
+3.  js/effects.js    数值修正管线（S.Mods）/ 事件总线（S.Events，19 个核心事件 + beforePlayerHurt）/ 局状态托管与序列化（S.Run，含 spendSouls 与消耗品槽位管理）
+4.  js/blessing.js   赐福升级系统（S.Blessing）与跨层难度缩放钩子（S.Difficulty）（v0.5.0 新增）
+5.  js/biomes.js     S.Biomes（9 大魂系/艾尔登法环区域配置与分支路线）
+6.  js/world.js      S.World（纯地形拓扑、碰撞、通用道具台座、商店中央赐福点 blessingPoint）
+7.  js/renderer.js   S.Renderer（2.5D 建筑、HiDPI 预烘焙地板、出身立绘、通用道具台座、艾尔登法环风格金色赐福光柱与韧性条）
+8.  js/entities.js   S.ATTACKS / S.Player（recalcStats 生命精力按比例缩放、use_item 状态机、KeyQ/KeyR） / S.ENEMY_STATS / S.Enemy / S.Boss（接入 S.Difficulty） / S.Projectile / S.Hazard
+9.  js/hud.js        S.HUD（血条/精力/[Q] 主动槽位/左下角消耗品栏/赐福升级面板/状态面板等级与道具加成/顶部消息动态游标修复/双结局界面）
+10. js/game.js       S.Game（主循环、blessingOpen 冻结态、消耗品 KeyF/滚轮切换、S.Run 托管与兼容代理、掉魂接入 S.Difficulty）
+11. js/debug.js      S.Debug（反引号 ` 开关调试菜单、排版修复、S.Debug.levelUp / resetLevel 及控制台 API）
 ```
 
-> **三模块审计兼容守卫**：`_test/map_audit.cjs` 仅加载 `core.js → biomes.js → world.js` 三模块审计纯地形与碰撞拓扑。因此 `js/world.js` 在调用 `S.Pools` 前必须做存在性守卫（`if (S.Pools && S.Pools.draw)`），在无 `content.js` 环境下自动回退，确保三模块独立运行不报错。
+> **三模块审计兼容守卫**：`_test/map_audit.cjs` 仅加载 `core.js → biomes.js → world.js` 三模块审计纯地形与碰撞拓扑。因此 `js/world.js` 在调用 `S.Pools` 前保持存在性守卫（`if (S.Pools && S.Pools.draw)`），且不无守卫地强依赖 `S.Blessing` / `S.Difficulty`。
 
 ### 1.2 种子流随机数系统：`S.RNG`（`js/core.js`）
 - **算法**：基于 FNV-1a 32 位哈希 + Murmur3 Avalanche 混淆与 `S.mulberry32(uint32)` 派生命名随机流。
@@ -57,10 +58,12 @@
   - `getPool(poolName, opts)`：默认过滤 `!entry.unlocked` 与 `targetRun.seenItems`；支持 `opts = { run, includeSeen, includeLocked, excludeIds, kind, filterFn }`。
   - `draw(poolName, opts)`：按 `weight` 加权抽取 1 条；默认使用 `S.RNG.stream('loot')` 且在 `markSeen !== false` 时写入 `targetRun.seenItems`；**池空或总权重 `<= 0` 时严格返回 `null`**。
   - 宝箱房兜底：`S.World.placeContent()` 抽取 `'treasure'` 池返回 `null` 时，自动生成 `{ type: 'souls', amount: 50, name: '余魂残渣', desc: '凝聚的微弱余魂（+50 魂）', x, y, taken: false, room }`。
-- **v0.4.0 预设条目**：
+- **v0.4.0 ~ v0.5.0 预设条目**：
   - `'default_blade'`（`weapon`）：`moveset` 与旧版 `S.ATTACKS` 逐字段全等，`pools: []`, `weight: 0`。
   - `'cloud_sword'`（`passive`）：`pools: ['treasure']`, `weight: 1`，通过 `hooks.beforePlayerHurt` 实现出刀格挡面前来袭近战并以 `S.RNG.stream('combat').range(0, S.TAU)` 击飞敌人（源码其余位置已移除对 `game.cloudSword` 的直接依赖）。
   - `'debug_ember_orb'`（`active`）：`tags: ['debug']`, `pools: []`, `weight: 0`, `charge: 3`, `scaling: 'arcane'`，仅用于调试与测试充能施放链路。
+  - `'blood_vial'`（`consumable` · v0.5.0）：`pools: ['shop']`, `weight: 1`，读取 `S.ConsumableConfig.bloodVial`（`healRatio: 0.40`, `maxStack: 20`, `useTime: 0.35`, `moveMul: 0.5`, `interruptible: true`, `price: 60`），回复最大生命百分比（不超上限）。
+  - `'debug_stamina_tonic'`（`consumable` · v0.5.0）：`tags: ['debug']`, `pools: []`, `weight: 0`, `maxStack: 10`, `useTime: 0.25`, `moveMul: 0.6`, `interruptible: true`，调试用精力露（回满精力）。
 
 ### 1.4 数值修正管线：`S.Mods`（`js/effects.js`）
 - **计算顺序**：`基础值（S.Stats.computePlayerStats） → add（求和） → mul（连乘） → override（取最后一条） → CAPS 上限钳制 → 整型字段 Math.round 取整 → 攻击距离/张角联动重算 sectorArea / heavySectorArea`。无修饰命中某个 `stat` 时直接透传基础值，不做额外舍入。
@@ -70,12 +73,12 @@
   - `S.Mods.apply(baseStats, modifiers)`：返回 `{ stats, traces }`。
   - `S.Mods.compute(baseStats, run?)`：汇总并计算，同时缓存最近结果供 `explain` 读取。
   - `S.Mods.explain(stat, modifiersOrRun?)`：返回 `{ stat, base, final, capped, entries: [{ stat, op, value, source }], delta }`。
-- **`S.Player.prototype.recalcStats()`**：在初始化、跨层、获得/移除道具时自动重算属性；若 `maxHp` 提升则同步增加等额当前生命（不超过新上限），下降则钳位至新上限。
+- **`S.Player.prototype.recalcStats()`**：在初始化、跨层、赐福升级、获得/移除道具时自动重算属性；**v0.5.0 起正式实行 HP 与精力双按比例缩放**：存活时 `newVal = S.clamp(Math.max(1, Math.round((old / oldMax) * newMax)), 1, newMax)`（满血保满血、存活至少保留 1、死亡保持 0 不复活）。
 
 ### 1.5 事件总线：`S.Events`（`js/effects.js`）
 - **接口**：`on(event, fn, tag?)`（返回退订函数）、`off(event, fn)`、`offByTag(tag)`、`offByTagPrefix(prefix)`（按前缀移除如 `'item:'` 的全部监听）、`emit(event, payload)`、`clear(eventOrTag?)`、`clearRun()`（清理除 `tag === 'global'` 以外的全部局内监听）、`listenerCount(event?)`。
 - **防泄漏规范**：`openClassSelect()` 与 `toTitle()` 调用 `S.Events.clear()`；`startRun()` 开头调用 `S.Events.clearRun()`；`S.Run.prototype.bindHooks()` 先执行 `offByTag('run:core')` 与 `offByTagPrefix('item:')` 清理跨局残留监听，`_bindItemHooks(id)` 注册前亦先执行 `offByTag('item:' + id)` 去重。
-- **16 个核心事件 + 受击前置拦截钩子清单**：
+- **19 个核心事件 + 受击前置拦截钩子清单**：
 
 | # | 事件名 | 载荷参数结构 | 源码触发点 |
 | --- | --- | --- | --- |
@@ -94,20 +97,29 @@
 | 13 | `itemGain` | `{ run, id, def, count, kind }` | `S.Run.prototype.addItem` |
 | 14 | `itemLose` | `{ run, id, def, count, kind }` | `S.Run.prototype.removeItem` |
 | 15 | `activeUse` | `{ run, player, id, def, result }` | `S.Run.prototype.useActive` |
-| 16 | `soulsGain` | `{ run, amount, total, source }` | `S.Game.addSouls` |
+| 16 | `soulsGain` | `{ run, amount, total, source }` | `S.Run.addSouls` / `S.Game.addSouls` |
+| 17 | `levelUp` | `{ run, attr, from, to, level, cost }` | `S.Blessing.levelUp` / `applyBatch` / `S.Debug.levelUp` |
+| 18 | `soulsSpend` | `{ run, amount, total, reason }` | `S.Run.prototype.spendSouls` |
+| 19 | `consumableUse` | `{ run, player, id, def, remaining }` | `S.Run.prototype.useConsumable` |
 | * | `beforePlayerHurt` | `{ run, game, player, dmg, rawDmg, sx, sy, opt, from, prevented }` | `S.Player.takeDamage`（判死/无敌后、弹反/格挡前；置 `prevented = true` 即免伤返回 `0`） |
 
-### 1.6 局状态管理：`S.Run` 与 `S.Game` 向后兼容代理（`js/effects.js` & `js/game.js`）
-- **托管字段（16 项）**：`seed`、`classId`、`baseAttrs`、`level`、`souls`、`kills`、`time`、`route`、`floor`、`passives`（`[{ id, count }]`）、`active`（`null | { id, charge }`）、`weapons`、`equippedWeapon`、`consumables`（`{ [id]: count }`）、`seenItems`、`flags`。
+### 1.6 局状态管理、`S.Blessing` 与 `S.Difficulty`（`js/effects.js`、`js/blessing.js`、`js/game.js`）
+- **托管字段（18 项）**：`seed`、`classId`、`baseAttrs`、`level`、`souls`、`kills`、`time`、`route`、`floor`、`passives`（`[{ id, count }]`）、`active`（`null | { id, charge }`）、`weapons`、`equippedWeapon`、`consumables`（`{ [id]: count }`）、`consumableOrder`（`string[]`）、`consumableIndex`（`number`）、`seenItems`、`flags`。
 - **核心方法**：
   - `addItem(id)` / `removeItem(id)` / `hasItem(id)` / `itemCount(id)`
   - `chargeActive(n?)` / `useActive(ctx?)` / `useConsumable(id, ctx?)`
+  - `getConsumableSlots()` / `getSelectedConsumable()` / `cycleConsumable(dir?)`
+  - `addSouls(amount, source?)` / `spendSouls(amount, reason?)`（所有花魂统一入口）
   - `getEquippedWeapon()` / `bindHooks()`
-  - `serialize()` / `S.Run.deserialize(json)`（完整保留 `active.charge` 并先去重再重绑 `'run:core'` 与 `'item:' + id` 钩子）
+  - `serialize()` / `S.Run.deserialize(json)`（完整保留 `active.charge` 与 `consumableOrder` / `consumableIndex` 并去重重绑钩子）
+- **赐福与难度（`js/blessing.js`）**：
+  - `S.Blessing`：`CONFIG`（`attrCap=99`, `baseCost=120`, `linearCost=30`, `quadCost=10`）、`cost(level)`、`totalCost(level, steps)`、`canLevelUp(run, attrKey, pendingOffset?)`、`levelUp(run, attrKey)`、`applyBatch(run, pendingAdds)`、`previewStats(run, pendingAdds)`。
+  - `S.Difficulty`：`CONFIG`（4 项系数默认均为 `0`）、`enemyHpMul(floor)`、`enemyDmgMul(floor)`、`enemyPoiseMul(floor)`、`soulsMul(floor)`，接入 `S.Enemy`、`S.Boss` 与 `S.Game.onEnemyKilled` / `onBossKilled`。
 - **兼容代理**：`S.Game` 上的 `souls`、`kills`、`time`、`floor`、`route`、`seed`、`cloudSword` 自动读写 `this.run`（`this.run === null` 时读写私有后备字段）。
 - **新增键位与 HUD**：
   - 按 **`Q`**（`KeyQ`）施放已充满能的主动道具（清空普通房自动 `+1` 充能）；持有主动道具时左上角显示 `[Q] 道具名 (当前/上限)`。
-  - 状态面板（`C` / `Tab`）新增「已持有道具（ITEMS）」列表、当前种子，以及衍生数值旁来自 `S.Mods.explain` 的加成来源注释。
+  - 商店房中央靠近赐福点按 **`E`** 打开赐福升级界面（先预分配、实时预览 20 项衍生属性对比、确认生效）；状态面板（`C` / `Tab`）新增当前等级 `Lv.X`、已持有道具与来自 `S.Mods.explain` 的加成来源注释。
+  - 左下角常驻消耗品栏（`CONSUMABLE_BAR_RECT`），按 **`R`** 进入 `use_item` 状态机使用当前消耗品（读条结束生效，减速移动，受击打断不消耗也不生效），按 **`F`** 或 **鼠标滚轮** 切换槽位。
 
 ### 1.7 调试作弊菜单：`S.Debug`（`js/debug.js`）
 - **快捷键**：非测试环境下按 **反引号 `` ` ``**（`Backquote`）开关调试面板（开启时冻结游戏逻辑，按 `Esc` 优先关闭调试面板不穿透触发游戏暂停）；`window.__SOULS_TEST__` 模式下禁用热键但保留完整 API 调用。
@@ -116,6 +128,8 @@
   - `S.Debug.give(id)` / `S.Debug.remove(id)`
   - `S.Debug.souls(n?)`（正数走 `addSouls(n, 'debug')`，默认 `+1000`）
   - `S.Debug.heal()`（回满生命与精力） / `S.Debug.charge()`（主动充满）
+  - `S.Debug.levelUp(attrKey?, free?)`（默认免魂对 `'vigor'` 升 1 级；`free === false` 时委托 `S.Blessing.levelUp`）
+  - `S.Debug.resetLevel()`（还原为当前出身初始点数与 `Lv.1`）
   - `S.Debug.tp(roomType)`（解封雾门并传送至 `'boss'|'shop'|'treasure'|'start'`，同步快照摄像机）
   - `S.Debug.clearRoom()`（清空当前房间敌人含 Boss 房兼容，解除雾门并返回 `{ enemies, boss }`）
   - `S.Debug.seed(n?)`（省略返回当前种子；传入种子则以当前出身重开新局）
@@ -328,7 +342,7 @@ S.Content.register({
   - 第 3 层：`irithyll` / `iron_keep` → `anor_londo`（亚诺尔隆德）
   - 第 4 层：`anor_londo` → 三门同开：`ash_lake`（秘境 · 灰烬湖 → `kiln`）/ `kiln`（终焉 · 初始火炉）/ `untended_graves`（秘境 · 无主墓地 → `kiln`）
   - 第 5 层：`kiln`（初始火炉） → 击败最终 Boss 抉择 **传火** 或 **灭火**。
-- **操作按键速查**：`WASD`/方向键移动、`鼠标` 瞄准、`左/右键` 轻重击、`空格` 翻滚、`Shift` 格挡/弹反、`E` 互动/处决、`Q` 主动道具、`C` / `Tab` 角色状态面板、`` ` `` 调试作弊菜单、`Esc` 暂停/关闭面板、`M` 静音。
+- **操作按键速查**：`WASD`/方向键移动、`鼠标` 瞄准、`左/右键` 轻重击、`空格` 翻滚、`Shift` 格挡/弹反、`E` 互动/处决/商店赐福、`Q` 主动道具、`R` 使用消耗品、`F`/滚轮 切换消耗品、`C` / `Tab` 角色状态面板、`` ` `` 调试作弊菜单、`Esc` 暂停/关闭面板、`M` 静音。
 
 ---
 
@@ -337,28 +351,20 @@ S.Content.register({
 ```powershell
 node _test/smoke.cjs
 node _test/map_audit.cjs
+node _test/soul_audit.cjs
 ```
 
-- `_test/smoke.cjs`：覆盖版本号（`0.4.0`）、10 模块结构、9 大地图配置与全分支/双秘境/双结局流程、战斗循环与顿帧输入缓冲、死亡返回 `class_select`、5 维属性与 4 出身立绘/韧性条，以及 **v0.4.0 新增 10 项测试组**：
-  1. 种子可复现与 `map` / `loot` / `combat` 独立随机流（含 `seed = 0`）
-  2. `S.Content.register` Schema 严格校验与 `list` 过滤
-  3. `S.Pools` 加权抽取、`seenItems` 去重、`unlocked` 过滤与池空 `'souls'` 兜底
-  4. `S.Mods` 计算顺序（`add → mul → override → CAPS`）、`recalcStats()` 与 `explain()`
-  5. `v0.3.3` 四职业 20 项衍生数值真值与 `default_blade` 逐字段零回归校验
-  6. `S.Events` 全部 16 个核心事件 + `beforePlayerHurt` 真实触发与跨局防泄漏校验
-  7. 云剑迁移为被动道具（钩子生效、跨层保留、兼容代理与源码无直接读写残留）
-  8. 主动道具清房充能、`KeyQ` 施放、`activeUse` 与 `debug_ember_orb` 正式池隔离
-  9. `S.Run.serialize()` / `deserialize()` 全部 16 字段（含非满充能）往返与去重重绑
-  10. `S.Debug` 全量控制台 API 与 `__SOULS_TEST__` 快捷键隔离
-- `_test/map_audit.cjs`：验证仅加载前三模块（`core.js → biomes.js → world.js`）可独立运行，并完成 90 张跨层全区域随机地图 550 万+ 边界采样点的零漏缝/零重叠/单邻居不变量审计。
-- `_test/diag.html` / `_test/shot.html`：已同步更新 10 模块 `<script>` 加载顺序，真浏览器自动自检 HiDPI 物理像素、9 大地图亮度、云剑光效与帧耗时。
+- `_test/smoke.cjs`：覆盖版本号（`0.5.0`）、11 模块结构、9 大地图配置与全分支/双秘境/双结局流程、战斗循环与顿帧输入缓冲、死亡返回 `class_select`、5 维属性与 4 出身立绘/韧性条、v0.4.0 框架 10 项测试组，以及 **v0.5.0 新增 10 项测试组**（赐福价格单调递增与上限校验、升级同步与衍生数值、HP/精力按比例缩放边界、预分配取消与确认、3 个新事件及防泄漏、商店赐福点交互与冻结、消耗品读条/打断/切换/跨层/序列化、血瓶比例回复、难度钩子零回归、4 出身零回归与 `S.Debug.levelUp` / `resetLevel`）。
+- `_test/map_audit.cjs`：验证仅加载前三模块（`core.js → biomes.js → world.js`）可独立运行，并完成 90 张跨层全区域随机地图 549 万+ 边界采样点的零漏缝/零重叠/单邻居不变量审计。
+- `_test/soul_audit.cjs`：无头调研第 1~5 层（含双分支与双秘境，每区域 200 局样本）平均魂收入，并打印当前 `S.Blessing.CONFIG` 模拟等级进度与 `Lv1~Lv30` 单级/累计升级价格表。
+- `_test/diag.html` / `_test/shot.html`：已同步更新 11 模块 `<script>` 加载顺序，真浏览器自动自检 HiDPI 物理像素、9 大地图亮度、云剑光效与帧耗时。
 
 ---
 
 ## 5. 已知待办与后续 Roadmap
 
-1. **填充正式内容（P0 · 基于 v0.4.0 框架）**：项目负责人直接参照本文档第 2 节 4 类示例，在 `js/content.js` 批量补充正式被动遗物、主武器（含武器 `S.Renderer` 差异化绘制钩子）、主动法术/祷告与消耗品，丰富 `'treasure'` / `'shop'` / `'boss'` / `'secret'` 道具池。
-2. **商店消费与升级加点机（P0）**：基于现有 `S.Run.souls`、`consumables`（含 `price` 字段）与 `S.Mods` / `recalcStats()`，在商店房实装商品台座购买与属性点升级机。
+1. **拍板占位数值（P0 · 见 `TODO.md` 7 类占位项）**：由负责人结合 `_test/soul_audit.cjs` 调研数据敲定 `S.Blessing.CONFIG`、`S.Difficulty.CONFIG` 与 `S.ConsumableConfig` 正式曲线与数值。
+2. **商店货架与正式内容填充（P0 · 基于 v0.4.0 / v0.5.0 框架）**：在商店房实装货架购买交互（复用 `run.spendSouls(price, 'shop')`），并在 `js/content.js` 批量补充正式被动遗物、主武器、主动法术/祷告与消耗品，丰富 `'treasure'` / `'shop'` / `'boss'` / `'secret'` 道具池。
 3. **激活「感应」异常状态效果（P1）**：利用现有 `player.getStatusProcHook()` 与 `enemy.lastStatusHook` 遥测通道，实装出血/剧毒/冻伤等具体异常状态逻辑与提示。
-4. **跨层难度与分区域敌人变体（P1）**：按 `floor` 缩放敌人属性或通过 `S.Content` 注册 `'enemy'` / `'boss'` 分区域变体与专属 Boss。
+4. **分区域敌人 / Boss 变体与多样化房型（P1）**：通过 `S.Content` 注册 `'enemy'` / `'boss'` 分区域变体并接入 `S.Difficulty` 跨层曲线。
 5. **通用动作预输入缓冲与可选地形机制（P2）**：扩展攻击/翻滚后摇末尾 `0.12s` 预输入缓冲，并在 `biomes.js` 挂载毒沼/熔岩等可选地形钩子。

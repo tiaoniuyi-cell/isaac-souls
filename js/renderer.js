@@ -1480,6 +1480,12 @@ S.Renderer = {
       var it = items[i];
       if (it && !it.taken) out.push({ x: it.x, y: it.y - 18, r: 210, warm: it.type === 'souls' ? 0.55 : 0.25 });
     }
+    if (S.World.blessingPoint) {
+      var bp = S.World.blessingPoint;
+      var dark = (biome && biome.palette && typeof biome.palette.ambientDark === 'number') ? biome.palette.ambientDark : 0.36;
+      var bpWarm = S.clamp(0.72 + (dark - 0.35) * 0.45, 0.55, 0.96);
+      out.push({ x: bp.x, y: bp.y - 16, r: 270, warm: bpWarm });
+    }
     return out;
   },
 
@@ -1496,6 +1502,7 @@ S.Renderer = {
     this.drawGates(ctx, game, biome);
     this.drawPortals(ctx, game);
     this.drawEndingAltar(ctx, game);
+    this.drawBlessingPoint(ctx, game, biome);
     this.drawItem(ctx, game);
     this.drawDoorSigns(ctx, S.Camera.ox, S.Camera.oy, S.Camera.ox + S.W, S.Camera.oy + S.H);
 
@@ -1896,6 +1903,157 @@ S.Renderer = {
     ctx.font = '600 17px ' + S.SERIF;
     ctx.fillStyle = '#ffebd0';
     ctx.fillText('初 始 之 火', x, y - 99);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  },
+
+  /* 商店中央赐福点（艾尔登法环风格：金色光柱 + 飘浮金辉粒子 + 地面同心微光法阵） */
+  drawBlessingPoint: function (ctx, game, biome) {
+    var bp = S.World && S.World.blessingPoint;
+    if (!bp) return;
+    var x = bp.x;
+    var y = bp.y;
+    var camX0 = S.Camera.ox - 160, camY0 = S.Camera.oy - 200;
+    var camX1 = camX0 + S.W + 320, camY1 = camY0 + S.H + 360;
+    if (x < camX0 || x > camX1 || y < camY0 || y > camY1) return;
+
+    var t = game ? (game.time || 0) : 0;
+    var pal = (biome && biome.palette) ? biome.palette : null;
+    var dark = (pal && typeof pal.ambientDark === 'number') ? pal.ambientDark : 0.36;
+    /* 依据区域明暗微调透明度：亮域（灰烬湖/亚诺尔隆德）略微收敛泛光，暗域（无主墓地）保持柔和暖金 */
+    var alphaScale = S.clamp(0.76 + (dark - 0.22) * 0.65, 0.72, 1.05);
+    var near = !!(game && typeof game.nearestBlessingPoint === 'function' && game.nearestBlessingPoint() === bp);
+    var pulse = 0.84 + Math.sin(t * 2.8) * 0.14;
+
+    ctx.save();
+
+    /* 地面柔和投影与刻石底座环 */
+    ctx.fillStyle = 'rgba(8,6,4,0.42)';
+    ctx.beginPath();
+    ctx.ellipse(x, y + 10, 40, 17, 0, 0, S.TAU);
+    ctx.fill();
+
+    /* 地面同心微光法阵 */
+    ctx.globalCompositeOperation = 'lighter';
+    var baseGlow = ctx.createRadialGradient(x, y + 6, 4, x, y + 6, near ? 72 : 58);
+    baseGlow.addColorStop(0, 'rgba(255,232,162,' + (0.42 * alphaScale * pulse) + ')');
+    baseGlow.addColorStop(0.5, 'rgba(232,172,68,' + (0.20 * alphaScale) + ')');
+    baseGlow.addColorStop(1, 'rgba(200,124,28,0)');
+    ctx.fillStyle = baseGlow;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, near ? 72 : 58, near ? 32 : 26, 0, 0, S.TAU);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255,222,138,' + ((near ? 0.72 : 0.48) * alphaScale) + ')';
+    ctx.lineWidth = near ? 2.0 : 1.5;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 8, 36, 15, 0, 0, S.TAU);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(244,196,98,' + (0.34 * alphaScale) + ')';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 8, 22, 9.5, 0, 0, S.TAU);
+    ctx.stroke();
+
+    /* 扩散金色波纹 */
+    for (var ri = 0; ri < 2; ri++) {
+      var rk = (t * 0.42 + ri * 0.5) % 1;
+      ctx.strokeStyle = 'rgba(255,228,148,' + (0.42 * (1 - rk) * alphaScale) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 8, 20 + rk * 36, 8.5 + rk * 16, 0, 0, S.TAU);
+      ctx.stroke();
+    }
+
+    /* 艾尔登法环风格：修长金色赐福光柱（外层柔光 + 内层纤细亮芯） */
+    var colH = 128;
+    var outerBeam = ctx.createLinearGradient(x, y + 8, x, y - colH);
+    outerBeam.addColorStop(0, 'rgba(255,214,116,' + (0.42 * alphaScale * pulse) + ')');
+    outerBeam.addColorStop(0.35, 'rgba(246,184,78,' + (0.24 * alphaScale * pulse) + ')');
+    outerBeam.addColorStop(1, 'rgba(220,140,42,0)');
+    ctx.fillStyle = outerBeam;
+    ctx.beginPath();
+    ctx.moveTo(x - 16, y + 8);
+    ctx.lineTo(x - 7, y - colH);
+    ctx.lineTo(x + 7, y - colH);
+    ctx.lineTo(x + 16, y + 8);
+    ctx.closePath();
+    ctx.fill();
+
+    var coreBeam = ctx.createLinearGradient(x, y + 8, x, y - colH * 0.92);
+    coreBeam.addColorStop(0, 'rgba(255,250,224,' + (0.78 * alphaScale * pulse) + ')');
+    coreBeam.addColorStop(0.45, 'rgba(255,222,132,' + (0.44 * alphaScale * pulse) + ')');
+    coreBeam.addColorStop(1, 'rgba(255,196,88,0)');
+    ctx.fillStyle = coreBeam;
+    ctx.beginPath();
+    ctx.moveTo(x - 4.5, y + 7);
+    ctx.lineTo(x - 1.5, y - colH * 0.92);
+    ctx.lineTo(x + 1.5, y - colH * 0.92);
+    ctx.lineTo(x + 4.5, y + 7);
+    ctx.closePath();
+    ctx.fill();
+
+    /* 悬浮于阵眼中心的赐福金芒核心（类似赐福星火） */
+    var coreY = y - 16 + Math.sin(t * 2.4) * 3;
+    var coreGlow = ctx.createRadialGradient(x, coreY, 1, x, coreY, 26);
+    coreGlow.addColorStop(0, 'rgba(255,252,226,' + (0.95 * alphaScale) + ')');
+    coreGlow.addColorStop(0.42, 'rgba(255,204,96,' + (0.55 * alphaScale) + ')');
+    coreGlow.addColorStop(1, 'rgba(235,148,42,0)');
+    ctx.fillStyle = coreGlow;
+    ctx.beginPath();
+    ctx.arc(x, coreY, 26, 0, S.TAU);
+    ctx.fill();
+
+    /* 四向细芒星徽 */
+    var starR = 11 + Math.sin(t * 3.8) * 1.8;
+    ctx.fillStyle = 'rgba(255,248,214,' + (0.92 * alphaScale) + ')';
+    ctx.beginPath();
+    ctx.moveTo(x, coreY - starR * 1.25);
+    ctx.lineTo(x + 2.6, coreY - 2.6);
+    ctx.lineTo(x + starR, coreY);
+    ctx.lineTo(x + 2.6, coreY + 2.6);
+    ctx.lineTo(x, coreY + starR * 1.25);
+    ctx.lineTo(x - 2.6, coreY + 2.6);
+    ctx.lineTo(x - starR, coreY);
+    ctx.lineTo(x - 2.6, coreY - 2.6);
+    ctx.closePath();
+    ctx.fill();
+
+    /* 飘浮金辉粒子（确定性周期，不消耗 S.RNG 玩法流） */
+    for (var pi = 0; pi < 9; pi++) {
+      var phase = (t * (0.28 + (pi % 3) * 0.08) + pi * 0.137) % 1;
+      var ang = pi * 1.7 + t * (pi % 2 === 0 ? 1.1 : -0.9);
+      var rad = 6 + (1 - phase) * 16;
+      var px = x + Math.cos(ang) * rad;
+      var py = y + 4 - phase * 94;
+      var pa = Math.sin(phase * Math.PI) * 0.85 * alphaScale;
+      var pr = 1.2 + (pi % 3) * 0.65;
+      ctx.fillStyle = pi % 2 === 0
+        ? 'rgba(255,242,188,' + pa + ')'
+        : 'rgba(255,204,104,' + pa + ')';
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, S.TAU);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    /* 铭牌（保持与商店其他元素协调） */
+    ctx.save();
+    var label = '赐 福';
+    var bw = 82, bh = 26;
+    S.drawFiligreeFrame(ctx, x - bw / 2, y - 104, bw, bh, {
+      bg: near ? 'rgba(18,14,10,0.86)' : 'rgba(8,8,12,0.74)',
+      border: near ? 'rgba(255,222,138,0.86)' : 'rgba(226,188,108,0.52)',
+      corner: near ? '#fff0be' : '#e6c278',
+      diamond: near ? 2.8 : 2.0,
+      r: 5
+    });
+    ctx.textAlign = 'center';
+    ctx.font = '600 14px ' + S.SERIF;
+    ctx.fillStyle = near ? '#fff2c8' : '#edd59c';
+    ctx.fillText(label, x, y - 86);
     ctx.textAlign = 'left';
     ctx.restore();
   },

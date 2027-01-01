@@ -51,6 +51,8 @@ S.Game = {
   classMouseX: -1,
   classMouseY: -1,
   statusOpen: false,
+  blessingOpen: false,
+  blessingState: null,
   victoryT: 0,
   stairT: 0,
   deadT: 0,
@@ -161,6 +163,8 @@ S.Game = {
     this.classMouseX = S.Input.mouse.x;
     this.classMouseY = S.Input.mouse.y;
     this.statusOpen = false;
+    this.blessingOpen = false;
+    this.blessingState = null;
     this.hurtFlash = 0;
     this.hitstop = 0;
     this.banner = null;
@@ -198,6 +202,8 @@ S.Game = {
     }) : null;
 
     this.statusOpen = false;
+    this.blessingOpen = false;
+    this.blessingState = null;
     this.player = null;
     this.seed = runSeed;
     this.souls = 0;
@@ -260,6 +266,8 @@ S.Game = {
   enterFloor: function (fresh, targetBiomeId) {
     if (targetBiomeId) this.biomeId = targetBiomeId;
     this.statusOpen = false;
+    this.blessingOpen = false;
+    this.blessingState = null;
     var b = S.Biomes.get(this.biomeId);
     var genFloor = b.isSecret ? 4 : this.floor;
     S.World.generate(genFloor, b.id);
@@ -267,6 +275,10 @@ S.Game = {
 
     if (fresh || !this.player) {
       this.player = new S.Player(S.World.playerStart.x, S.World.playerStart.y, this.selectedClassId);
+      if (this.run && this.run.baseAttrs && S.Stats) {
+        this.player.attrs = S.Stats.sanitizeAttrs(this.run.baseAttrs);
+        if (this.player.recalcStats) this.player.recalcStats();
+      }
     } else {
       var p0 = this.player;
       p0.dead = false;
@@ -279,24 +291,28 @@ S.Game = {
       p0.vy = 0;
       p0.attack = null;
       p0.riposteTarget = null;
+      p0.useItem = null;
       p0.parryT = 0;
       p0.stDelay = 0;
       p0.blocking = false;
       p0.flash = 0;
       p0.hurtFlash = 0;
-      p0.st = p0.stMax;
+      if (this.run && this.run.baseAttrs && S.Stats) {
+        p0.attrs = S.Stats.sanitizeAttrs(this.run.baseAttrs);
+      }
       if (p0.recalcStats) p0.recalcStats();
+      p0.st = p0.stMax;
       p0.hp = Math.min(p0.hp, p0.hpMax);
     }
 
     this.enemies = [];
     for (var i = 0; i < S.World.spawns.length; i++) {
       var sp = S.World.spawns[i];
-      var en = new S.Enemy(sp);
+      var en = new S.Enemy({ type: sp.type, x: sp.x, y: sp.y, room: sp.room, floor: this.floor });
       en.room = sp.room;
       this.enemies.push(en);
     }
-    this.boss = new S.Boss(S.World.bossSpawn.x, S.World.bossSpawn.y);
+    this.boss = new S.Boss(S.World.bossSpawn.x, S.World.bossSpawn.y, this.floor);
     this.boss.room = S.World.bossRoom;
     this.projectiles = [];
     this.hazards = [];
@@ -395,6 +411,9 @@ S.Game = {
   },
 
   addSouls: function (amount, source) {
+    if (this.run && typeof this.run.addSouls === 'function') {
+      return this.run.addSouls(amount, source);
+    }
     var amt = Number(amount) || 0;
     if (!isFinite(amt) || amt <= 0) return this.souls;
     this.souls += amt;
@@ -420,15 +439,17 @@ S.Game = {
   },
 
   onEnemyKilled: function (e) {
-    this.addSouls(e.souls, 'enemy');
+    var mul = (S.Difficulty && S.Difficulty.soulsMul) ? S.Difficulty.soulsMul(this.floor) : 1;
+    var souls = Math.max(0, Math.round((e.souls || 0) * mul));
+    this.addSouls(souls, 'enemy');
     this.kills++;
-    this.addFloater(e.x, e.y - 26, '+' + e.souls + ' 魂', 'rgba(244,218,154,0.95)');
+    this.addFloater(e.x, e.y - 26, '+' + souls + ' 魂', 'rgba(244,218,154,0.95)');
     S.Camera.shake(3, 0.18);
     if (S.Events) {
       S.Events.emit('enemyKill', {
         run: this.run,
         enemy: e,
-        souls: e.souls,
+        souls: souls,
         x: e.x,
         y: e.y
       });
@@ -452,18 +473,20 @@ S.Game = {
     this.bossActive = false;
     S.World.unsealAll();
     this.sealedRoom = null;
-    this.addSouls(b.souls, 'boss');
+    var mul = (S.Difficulty && S.Difficulty.soulsMul) ? S.Difficulty.soulsMul(this.floor) : 1;
+    var souls = Math.max(0, Math.round((b.souls || 0) * mul));
+    this.addSouls(souls, 'boss');
     this.kills++;
     this.projectiles.length = 0;
     this.hazards.length = 0;
-    this.addFloater(b.x, b.y - 48, '+' + b.souls + ' 魂', 'rgba(255,220,152,0.96)');
+    this.addFloater(b.x, b.y - 48, '+' + souls + ' 魂', 'rgba(255,220,152,0.96)');
     this.hitstop = 0.2;
     this.hurtFlash = 0;
     if (S.Events) {
       S.Events.emit('bossKill', {
         run: this.run,
         boss: b,
-        souls: b.souls,
+        souls: souls,
         biomeId: this.biomeId,
         floor: this.floor
       });
@@ -496,6 +519,8 @@ S.Game = {
   onPlayerDeath: function () {
     if (this.state !== 'play') return;
     this.statusOpen = false;
+    this.blessingOpen = false;
+    this.blessingState = null;
     this.clearHitstopBuf();
     this.state = 'dead';
     this.deadT = 0;
@@ -562,6 +587,33 @@ S.Game = {
     return best;
   },
 
+  nearestBlessingPoint: function () {
+    var p = this.player;
+    var bp = S.World && S.World.blessingPoint;
+    if (!p || !p.alive || !bp) return null;
+    return S.dist(p.x, p.y, bp.x, bp.y) < 95 ? bp : null;
+  },
+
+  openBlessing: function () {
+    if (this.state !== 'play' || !this.run || !this.player || !this.player.alive) return false;
+    this.statusOpen = false;
+    this.blessingOpen = true;
+    this.blessingState = {
+      cursor: 0,
+      pendingAdds: { vigor: 0, endurance: 0, strength: 0, dexterity: 0, arcane: 0 }
+    };
+    this.clearHitstopBuf();
+    if (S.Audio && S.Audio.ui) S.Audio.ui();
+    return true;
+  },
+
+  closeBlessing: function () {
+    this.blessingOpen = false;
+    this.blessingState = null;
+    this.clearHitstopBuf();
+    if (S.Audio && S.Audio.ui) S.Audio.ui();
+  },
+
   interact: function () {
     var p = this.player;
     if (!p || !p.alive || this.state !== 'play') return;
@@ -573,10 +625,14 @@ S.Game = {
     }
     var portal = this.nearestPortal();
     if (portal) { this.descend(portal); return; }
+    var bp = this.nearestBlessingPoint();
+    if (bp) { this.openBlessing(); return; }
   },
 
   openEndingChoice: function () {
     this.statusOpen = false;
+    this.blessingOpen = false;
+    this.blessingState = null;
     this.clearHitstopBuf();
     this.state = 'ending_choice';
     this.endingChoiceIndex = 0;
@@ -645,32 +701,40 @@ S.Game = {
     }
 
     if (S.Debug && S.Debug.pollToggle) S.Debug.pollToggle();
-    if (S.Debug && S.Debug.open) {
-      if (S.Debug.update) S.Debug.update(dt, this);
+    if (S.Debug && (S.Debug.open || S.Debug._justClosedFrame)) {
+      S.Input.wheelDelta = 0;
+      if (S.Debug.open && S.Debug.update) S.Debug.update(dt, this);
+      S.Debug._justClosedFrame = false;
       return;
     }
 
     if (this.state === 'title') {
+      S.Input.wheelDelta = 0;
       this.updateTitle(dt, muteHit);
       return;
     }
     if (this.state === 'class_select') {
+      S.Input.wheelDelta = 0;
       this.updateClassSelect(dt, muteHit);
       return;
     }
     if (this.state === 'paused') {
+      S.Input.wheelDelta = 0;
       if (S.Input.justPressed('Escape')) this.state = 'play';
       return;
     }
     if (this.state === 'ending_choice') {
+      S.Input.wheelDelta = 0;
       this.updateEndingChoice(dt);
       return;
     }
     if (this.state === 'victory') {
+      S.Input.wheelDelta = 0;
       this.updateVictory(dt, muteHit);
       return;
     }
     if (this.state === 'dead') {
+      S.Input.wheelDelta = 0;
       this.deadT += dt;
       this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.4);
       var ghostDecay = Math.max(95, (this.player ? this.player.hpMax : 142) * 1.0);
@@ -683,20 +747,135 @@ S.Game = {
       return;
     }
 
-    /* ---- 游戏中：属性面板开关优先处理，开启时冻结计时与战斗 ---- */
+    /* ---- 游戏中：赐福升级界面 / 属性面板优先拦截，开启时冻结计时与战斗 ---- */
     var inp = S.Input;
-    var toggleKey = inp.justPressed('KeyC') || inp.justPressed('Tab');
     var mx = inp.mouse.x, my = inp.mouse.y;
+    var hitRect = function (r) {
+      return !!(r && mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h);
+    };
+
+    if (this.blessingOpen) {
+      S.Input.wheelDelta = 0;
+      if (!this.blessingState || !this.run) {
+        this.closeBlessing();
+        return;
+      }
+      var self = this;
+      var order = (S.ATTRIBUTES && S.ATTRIBUTES.ORDER) || ['vigor', 'endurance', 'strength', 'dexterity', 'arcane'];
+      var bs = this.blessingState;
+      var pending = bs.pendingAdds || (bs.pendingAdds = { vigor: 0, endurance: 0, strength: 0, dexterity: 0, arcane: 0 });
+      var totalPending = 0;
+      for (var bi = 0; bi < order.length; bi++) {
+        totalPending += Math.max(0, Math.floor(pending[order[bi]] || 0));
+      }
+      var cap = (S.Blessing && S.Blessing.CONFIG && S.Blessing.CONFIG.attrCap) || 99;
+      var canAddAttr = function (attrKey) {
+        if (!self.run || !self.run.baseAttrs || !S.Blessing) return false;
+        var curVal = Math.max(1, Math.round(Number(self.run.baseAttrs[attrKey]) || 10));
+        var addVal = Math.max(0, Math.floor(pending[attrKey] || 0));
+        if (curVal + addVal >= cap) return false;
+        var chk = S.Blessing.canLevelUp(self.run, attrKey, totalPending);
+        return !!(chk && chk.ok);
+      };
+      var tryConfirm = function () {
+        if (totalPending > 0 && S.Blessing && self.run) {
+          var res = S.Blessing.applyBatch(self.run, pending);
+          if (res && res.ok) {
+            if (S.Audio && S.Audio.heal) S.Audio.heal();
+            if (self.player) {
+              self.addFloater(self.player.x, self.player.y - 34, '赐福升级 · Lv.' + res.level, 'rgba(255,228,154,0.96)');
+            }
+            self.msg('赐福已接受 · 等级提升至 Lv.' + res.level, 'rest', 2.4);
+            self.blessingOpen = false;
+            self.blessingState = null;
+            self.clearHitstopBuf();
+            return;
+          }
+        }
+        self.closeBlessing();
+      };
+
+      if (inp.justPressed('Escape')) {
+        this.closeBlessing();
+        return;
+      }
+      if (inp.justPressed('Enter') || inp.justPressed('NumpadEnter')) {
+        tryConfirm();
+        return;
+      }
+      if (inp.justPressed('KeyW') || inp.justPressed('ArrowUp')) {
+        bs.cursor = ((bs.cursor || 0) + order.length - 1) % order.length;
+        if (S.Audio && S.Audio.ui) S.Audio.ui();
+        return;
+      }
+      if (inp.justPressed('KeyS') || inp.justPressed('ArrowDown')) {
+        bs.cursor = ((bs.cursor || 0) + 1) % order.length;
+        if (S.Audio && S.Audio.ui) S.Audio.ui();
+        return;
+      }
+      if (inp.justPressed('KeyD') || inp.justPressed('ArrowRight')) {
+        var kAdd = order[bs.cursor || 0];
+        if (kAdd && canAddAttr(kAdd)) {
+          pending[kAdd] = (pending[kAdd] || 0) + 1;
+          if (S.Audio && S.Audio.ui) S.Audio.ui();
+        }
+        return;
+      }
+      if (inp.justPressed('KeyA') || inp.justPressed('ArrowLeft')) {
+        var kSub = order[bs.cursor || 0];
+        if (kSub && (pending[kSub] || 0) > 0) {
+          pending[kSub] -= 1;
+          if (S.Audio && S.Audio.ui) S.Audio.ui();
+        }
+        return;
+      }
+      if (inp.mouse.leftHit && S.HUD) {
+        if (hitRect(S.HUD.BLESSING_CLOSE_BTN) || hitRect(S.HUD.BLESSING_CANCEL_BTN) || !hitRect(S.HUD.BLESSING_PANEL_RECT)) {
+          this.closeBlessing();
+          return;
+        }
+        if (hitRect(S.HUD.BLESSING_CONFIRM_BTN)) {
+          tryConfirm();
+          return;
+        }
+        var attrBtns = S.HUD.BLESSING_ATTR_BTNS || [];
+        for (var ai = 0; ai < attrBtns.length; ai++) {
+          var ab = attrBtns[ai];
+          if (hitRect(ab.minus)) {
+            bs.cursor = ai;
+            if ((pending[ab.key] || 0) > 0) {
+              pending[ab.key] -= 1;
+              if (S.Audio && S.Audio.ui) S.Audio.ui();
+            }
+            return;
+          }
+          if (hitRect(ab.plus)) {
+            bs.cursor = ai;
+            if (canAddAttr(ab.key)) {
+              pending[ab.key] = (pending[ab.key] || 0) + 1;
+              if (S.Audio && S.Audio.ui) S.Audio.ui();
+            }
+            return;
+          }
+          if (hitRect(ab.row)) {
+            bs.cursor = ai;
+            if (S.Audio && S.Audio.ui) S.Audio.ui();
+            return;
+          }
+        }
+      }
+      return;
+    }
+
+    var toggleKey = inp.justPressed('KeyC') || inp.justPressed('Tab');
     var sb = S.HUD && S.HUD.STATUS_TOGGLE_BTN;
     var hudPr = S.HUD && S.HUD.HUD_PORTRAIT_RECT;
     var spRect = S.HUD && S.HUD.STATUS_PANEL_RECT;
     var scBtn = S.HUD && S.HUD.STATUS_CLOSE_BTN;
-    var hitRect = function (r) {
-      return !!(r && mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h);
-    };
     var clickToggle = inp.mouse.leftHit && (hitRect(sb) || hitRect(hudPr));
 
     if (this.statusOpen) {
+      S.Input.wheelDelta = 0;
       var clickClose = inp.mouse.leftHit && (hitRect(scBtn) || !hitRect(spRect));
       if (toggleKey || inp.justPressed('Escape') || clickToggle || clickClose) {
         this.statusOpen = false;
@@ -706,6 +885,7 @@ S.Game = {
       return;
     }
     if (toggleKey || clickToggle) {
+      S.Input.wheelDelta = 0;
       this.statusOpen = true;
       this.clearHitstopBuf();
       S.Audio.ui();
@@ -714,6 +894,7 @@ S.Game = {
 
     this.time += dt;
     if (S.Input.justPressed('Escape')) {
+      S.Input.wheelDelta = 0;
       this.clearHitstopBuf();
       this.state = 'paused';
       return;
@@ -721,6 +902,7 @@ S.Game = {
 
     var p = this.player;
     if (this.hitstop > 0) {
+      S.Input.wheelDelta = 0;
       this.captureHitstopInput();
       this.hitstop = Math.max(0, this.hitstop - dt);
       S.fx.update(dt * 0.4);
@@ -728,6 +910,23 @@ S.Game = {
       return;
     }
     this.flushHitstopInput();
+
+    /* 消耗品栏切换：KeyF 与鼠标滚轮（使用物品期间与冻结面板期间不切换） */
+    var cCfg = S.ConsumableConfig || {};
+    var cKeys = cCfg.keys || {};
+    var cycleKey = cKeys.cycle || 'KeyF';
+    var wheelEnabled = cKeys.wheel !== false;
+    var wheelDelta = inp.wheelDelta || 0;
+    inp.wheelDelta = 0;
+    if (p && p.alive && p.state !== 'use_item' && this.run) {
+      if (inp.justPressed(cycleKey)) {
+        this.run.cycleConsumable(1);
+        S.Audio.ui();
+      } else if (wheelEnabled && wheelDelta !== 0) {
+        this.run.cycleConsumable(wheelDelta > 0 ? 1 : -1);
+        S.Audio.ui();
+      }
+    }
 
     p.update(dt);
 
@@ -941,6 +1140,8 @@ S.Game = {
     this._seed = 0;
     this.state = 'title';
     this.statusOpen = false;
+    this.blessingOpen = false;
+    this.blessingState = null;
     this.player = null;
     this.enemies = [];
     this.boss = null;

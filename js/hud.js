@@ -24,6 +24,20 @@ S.HUD = {
   STATUS_PANEL_RECT: { x: 160, y: 80, w: 960, h: 560 },
   STATUS_CLOSE_BTN: { x: 1076, y: 92, w: 32, h: 32 },
 
+  CONSUMABLE_BAR_RECT: { x: 22, y: 612, w: 158, h: 86 },
+
+  BLESSING_PANEL_RECT: { x: 160, y: 74, w: 960, h: 572 },
+  BLESSING_CLOSE_BTN: { x: 1076, y: 86, w: 32, h: 32 },
+  BLESSING_CONFIRM_BTN: { x: 188, y: 564, w: 176, h: 38 },
+  BLESSING_CANCEL_BTN: { x: 384, y: 564, w: 176, h: 38 },
+  BLESSING_ATTR_BTNS: [
+    { key: 'vigor',     row: { x: 184, y: 248, w: 382, h: 52 }, minus: { x: 486, y: 260, w: 28, h: 28 }, plus: { x: 528, y: 260, w: 28, h: 28 } },
+    { key: 'endurance', row: { x: 184, y: 308, w: 382, h: 52 }, minus: { x: 486, y: 320, w: 28, h: 28 }, plus: { x: 528, y: 320, w: 28, h: 28 } },
+    { key: 'strength',  row: { x: 184, y: 368, w: 382, h: 52 }, minus: { x: 486, y: 380, w: 28, h: 28 }, plus: { x: 528, y: 380, w: 28, h: 28 } },
+    { key: 'dexterity', row: { x: 184, y: 428, w: 382, h: 52 }, minus: { x: 486, y: 440, w: 28, h: 28 }, plus: { x: 528, y: 440, w: 28, h: 28 } },
+    { key: 'arcane',    row: { x: 184, y: 488, w: 382, h: 52 }, minus: { x: 486, y: 500, w: 28, h: 28 }, plus: { x: 528, y: 500, w: 28, h: 28 } }
+  ],
+
   _attrMeta: function (key) {
     var fallback = {
       vigor: { zh: '生命', en: 'VIGOR', short: 'VIG', desc: '生命上限 / 减伤 / 强韧' },
@@ -246,6 +260,9 @@ S.HUD = {
     /* 右上角小地图 */
     this.drawMinimap(ctx, game, biome);
 
+    /* 左下角魂系快捷消耗品栏 */
+    this.drawConsumableBar(ctx, game);
+
     /* 底部 Boss 血条与韧性条（带延迟掉血残影、破韧倒计时与二阶段余焰框） */
     if (game.boss && game.bossActive && !game.bossDefeated) {
       var boss = game.boss;
@@ -310,9 +327,9 @@ S.HUD = {
       ctx.textAlign = 'left';
     }
 
-    /* 交互提示 */
+    /* 交互提示（打开面板时不显示） */
     var prompt = null;
-    if (p.alive && game.state === 'play') {
+    if (p.alive && game.state === 'play' && !game.blessingOpen && !game.statusOpen) {
       if (game.riposteTarget()) {
         prompt = '处决';
       } else if (game.endingAltar && S.dist(p.x, p.y, game.endingAltar.x, game.endingAltar.y) < 115) {
@@ -321,6 +338,8 @@ S.HUD = {
         var nearPortal = game.nearestPortal();
         if (nearPortal) {
           prompt = (nearPortal.isSecret ? '踏入秘境 · ' : (nearPortal.isFinale ? '前往终焉 · ' : '前往 ')) + nearPortal.name;
+        } else if (game.nearestBlessingPoint && game.nearestBlessingPoint()) {
+          prompt = '赐福';
         }
       }
     }
@@ -329,16 +348,18 @@ S.HUD = {
     /* 魂系区域入场 / 重大事件横幅 */
     if (game.banner) this.drawBanner(ctx, game.banner, game);
 
-    /* 普通系统消息（置于上方中轴空白带，避开起始房地板操作指引与底部横幅） */
-    var msgBaseY = 84;
+    /* 普通系统消息（动态垂直游标：大号字体消息上下留白，避免与行内提示挤叠） */
+    var curMsgY = 84;
     for (i = 0; i < game.msgs.length; i++) {
       var m = game.msgs[i];
       var a = Math.min(1, m.t / 0.25) * Math.min(1, Math.max(0, (m.dur - m.t) / 0.55));
       if (a <= 0) continue;
+      var isLarge = (m.style === 'area' || m.style === 'boss' || m.style === 'big');
+      if (isLarge && curMsgY > 84) curMsgY += 12;
       ctx.globalAlpha = a;
       ctx.textAlign = 'center';
-      var my = msgBaseY + i * 32;
-      if (m.style === 'area' || m.style === 'boss' || m.style === 'big') {
+      var my = curMsgY;
+      if (isLarge) {
         ctx.font = '600 32px ' + S.SERIF;
         ctx.fillStyle = m.style === 'boss' ? '#dfa258' : (m.style === 'big' ? '#e0d2ae' : '#d2c4a6');
         ctx.shadowColor = 'rgba(255,150,70,0.35)';
@@ -362,6 +383,7 @@ S.HUD = {
         ctx.fillStyle = '#d4c9b2';
         ctx.fillText(m.text, S.W / 2, my);
       }
+      curMsgY += isLarge ? 44 : 28;
       ctx.globalAlpha = 1;
     }
     ctx.textAlign = 'left';
@@ -369,6 +391,9 @@ S.HUD = {
     this.drawVersion(ctx, false);
     if (game.statusOpen && game.state === 'play') {
       this.drawStatusPanel(ctx, game);
+    }
+    if (game.blessingOpen && game.state === 'play') {
+      this.drawBlessingPanel(ctx, game);
     }
   },
 
@@ -1207,10 +1232,13 @@ S.HUD = {
     ctx.fillText(classEn + (classTag ? ' · ' + classTag : ''), lx + 130, ly + 42);
 
     ctx.font = '14px ' + S.UI_FONT;
+    ctx.fillStyle = '#e6c888';
+    var curLevel = (game.run && game.run.level) ? game.run.level : 1;
+    ctx.fillText('等级：Lv.' + curLevel, lx + 130, ly + 60);
     ctx.fillStyle = '#d4c6a8';
-    ctx.fillText('所在：' + S.Biomes.floorTag(game.biomeId, game.floor), lx + 130, ly + 70);
-    ctx.fillText('余魂：' + game.souls + '   击杀：' + game.kills, lx + 130, ly + 93);
-    ctx.fillText('用时：' + game.formatTime(game.time), lx + 130, ly + 116);
+    ctx.fillText('所在：' + S.Biomes.floorTag(game.biomeId, game.floor), lx + 130, ly + 80);
+    ctx.fillText('余魂：' + game.souls + '   击杀：' + game.kills, lx + 130, ly + 100);
+    ctx.fillText('用时：' + game.formatTime(game.time), lx + 130, ly + 120);
 
     ctx.font = '600 15px ' + S.SERIF;
     ctx.fillStyle = '#dfca9f';
@@ -1408,6 +1436,516 @@ S.HUD = {
     ctx.font = '13px ' + S.UI_FONT;
     ctx.fillStyle = 'rgba(176,164,142,0.68)';
     ctx.fillText('按 C / Tab / Esc 或点击面板外区域关闭', pr.x + pr.w / 2, pr.y + pr.h - 18);
+
+    ctx.restore();
+    ctx.textAlign = 'left';
+  },
+
+  /* ---------------- 左下角魂系快捷消耗品栏 ---------------- */
+  _drawConsumableIcon: function (ctx, id, ix, iy, iw, ih) {
+    var cx = ix + iw / 2;
+    var cy = iy + ih / 2;
+    ctx.save();
+    if (id === 'blood_vial') {
+      /* 采血瓶占位图标：暗红药瓶与柔光 */
+      var g = ctx.createRadialGradient(cx, cy + 3, 2, cx, cy + 3, 18);
+      g.addColorStop(0, 'rgba(224,62,56,0.45)');
+      g.addColorStop(1, 'rgba(120,16,16,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy + 3, 18, 0, S.TAU); ctx.fill();
+
+      /* 瓶身 */
+      ctx.fillStyle = '#381214';
+      ctx.strokeStyle = 'rgba(232,190,148,0.82)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, cy - 11);
+      ctx.lineTo(cx + 4, cy - 11);
+      ctx.lineTo(cx + 4, cy - 6);
+      ctx.quadraticCurveTo(cx + 12, cy - 1, cx + 10, cy + 12);
+      ctx.quadraticCurveTo(cx, cy + 16, cx - 10, cy + 12);
+      ctx.quadraticCurveTo(cx - 12, cy - 1, cx - 4, cy - 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      /* 圣血液面 */
+      ctx.fillStyle = '#b92a24';
+      ctx.beginPath();
+      ctx.moveTo(cx - 8.5, cy + 2);
+      ctx.lineTo(cx + 8.5, cy + 2);
+      ctx.quadraticCurveTo(cx + 9, cy + 11, cx, cy + 13.5);
+      ctx.quadraticCurveTo(cx - 9, cy + 11, cx - 8.5, cy + 2);
+      ctx.closePath();
+      ctx.fill();
+
+      /* 瓶塞与高光 */
+      ctx.fillStyle = '#a87d4b';
+      ctx.fillRect(cx - 3.5, cy - 15, 7, 4);
+      ctx.fillStyle = 'rgba(255,220,210,0.45)';
+      ctx.fillRect(cx - 6, cy - 2, 2.2, 8);
+    } else if (id === 'debug_stamina_tonic') {
+      /* 调试精力露占位图标：翠绿棱镜药瓶 */
+      var tg = ctx.createRadialGradient(cx, cy + 2, 2, cx, cy + 2, 18);
+      tg.addColorStop(0, 'rgba(116,228,144,0.44)');
+      tg.addColorStop(1, 'rgba(40,120,64,0)');
+      ctx.fillStyle = tg;
+      ctx.beginPath(); ctx.arc(cx, cy + 2, 18, 0, S.TAU); ctx.fill();
+
+      ctx.fillStyle = '#143320';
+      ctx.strokeStyle = 'rgba(176,236,184,0.85)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.5, cy - 12);
+      ctx.lineTo(cx + 3.5, cy - 12);
+      ctx.lineTo(cx + 10, cy + 2);
+      ctx.lineTo(cx + 7, cy + 13);
+      ctx.lineTo(cx - 7, cy + 13);
+      ctx.lineTo(cx - 10, cy + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#4eb968';
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy + 3);
+      ctx.lineTo(cx + 8, cy + 3);
+      ctx.lineTo(cx + 5.5, cy + 11.5);
+      ctx.lineTo(cx - 5.5, cy + 11.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#c4ae78';
+      ctx.fillRect(cx - 3, cy - 15.5, 6, 3.5);
+    } else {
+      /* 通用消耗品药瓶占位 */
+      ctx.fillStyle = '#2a2216';
+      ctx.strokeStyle = 'rgba(226,194,132,0.78)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy + 3, 10, 0, S.TAU);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#c69348';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 4, 6.5, 0, S.TAU);
+      ctx.fill();
+      ctx.fillRect(cx - 3, cy - 12, 6, 6);
+    }
+    ctx.restore();
+  },
+
+  drawConsumableBar: function (ctx, game) {
+    var rect = this.CONSUMABLE_BAR_RECT;
+    var run = game && game.run ? game.run : null;
+    var p = game && game.player ? game.player : null;
+    var slots = (run && typeof run.getConsumableSlots === 'function') ? run.getConsumableSlots() : [];
+    var sel = (run && typeof run.getSelectedConsumable === 'function') ? run.getSelectedConsumable() : null;
+    var maxSlots = (S.ConsumableConfig && S.ConsumableConfig.maxSlots) ? S.ConsumableConfig.maxSlots : 4;
+    var usingThis = !!(p && p.state === 'use_item' && p.useItem && sel && p.useItem.id === sel.id);
+
+    ctx.save();
+    S.drawFiligreeFrame(ctx, rect.x, rect.y, rect.w, rect.h, {
+      bg: 'rgba(6,7,11,0.78)',
+      border: usingThis ? 'rgba(255,214,124,0.88)' : (sel ? 'rgba(212,186,138,0.48)' : 'rgba(164,152,126,0.32)'),
+      inner: 'rgba(255,235,195,0.08)',
+      corner: usingThis ? '#ffebb8' : 'rgba(218,192,138,0.68)',
+      diamond: 2.6,
+      r: 5
+    });
+
+    /* 44x44 主图标框 */
+    var ix = rect.x + 10, iy = rect.y + 10, isz = 44;
+    S.drawFiligreeFrame(ctx, ix, iy, isz, isz, {
+      bg: 'rgba(12,13,18,0.92)',
+      border: usingThis ? 'rgba(255,216,128,0.90)' : (sel ? 'rgba(216,188,132,0.58)' : 'rgba(140,132,114,0.32)'),
+      corner: sel ? '#e6c888' : 'rgba(150,140,120,0.4)',
+      diamond: 1.8,
+      r: 4
+    });
+
+    if (sel && sel.count > 0) {
+      this._drawConsumableIcon(ctx, sel.id, ix, iy, isz, isz);
+
+      /* use_item 读条进度遮罩 */
+      if (usingThis && p.useItem) {
+        var dur = Math.max(0.01, p.useItem.dur || 0.35);
+        var prog = S.clamp(p.t / dur, 0, 1);
+        ctx.fillStyle = 'rgba(255,220,136,0.28)';
+        var fillH = isz * prog;
+        ctx.fillRect(ix + 1, iy + isz - fillH, isz - 2, fillH);
+        ctx.strokeStyle = 'rgba(255,234,174,0.92)';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(ix + 1, iy + 1, isz - 2, isz - 2);
+      }
+
+      /* 数量角标 ×N */
+      ctx.textAlign = 'right';
+      ctx.font = '600 12px ' + S.SERIF;
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+      ctx.fillText('×' + sel.count, ix + isz - 3, iy + isz - 3);
+      ctx.fillStyle = '#f8e6be';
+      ctx.fillText('×' + sel.count, ix + isz - 4, iy + isz - 4);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.font = '13px ' + S.UI_FONT;
+      ctx.fillStyle = 'rgba(164,154,134,0.48)';
+      ctx.fillText('空', ix + isz / 2, iy + isz / 2 + 5);
+    }
+
+    /* 名称与按键提示 */
+    var tx = ix + isz + 8;
+    ctx.textAlign = 'left';
+    var nameStr = (sel && sel.def && sel.def.name && sel.def.name.zh) ? sel.def.name.zh : '无消耗品';
+    ctx.font = '600 13px ' + S.UI_FONT;
+    ctx.fillStyle = sel ? '#eee0c2' : 'rgba(176,166,144,0.58)';
+    if (nameStr.length > 6) nameStr = nameStr.slice(0, 6);
+    ctx.fillText(nameStr, tx, iy + 15);
+
+    ctx.font = '11px ' + S.UI_FONT;
+    ctx.fillStyle = sel ? 'rgba(218,196,152,0.88)' : 'rgba(164,154,134,0.48)';
+    ctx.fillText('[R] 使用', tx, iy + 31);
+    ctx.fillStyle = slots.length > 1 ? 'rgba(196,184,158,0.86)' : 'rgba(164,154,134,0.48)';
+    ctx.fillText('[F] 滚轮切', tx, iy + 45);
+
+    /* 底部 4 格槽位指示 */
+    var dotW = 28, dotH = 10, gap = 6;
+    var startX = rect.x + 12;
+    var dotY = rect.y + rect.h - 19;
+    for (var si = 0; si < maxSlots; si++) {
+      var sx = startX + si * (dotW + gap);
+      var slot = slots[si] || null;
+      var isSel = !!(sel && sel.index === si);
+      ctx.fillStyle = isSel ? 'rgba(68,52,28,0.92)' : (slot ? 'rgba(26,28,34,0.9)' : 'rgba(12,13,16,0.75)');
+      S.roundRect(ctx, sx, dotY, dotW, dotH, 2);
+      ctx.fill();
+      ctx.strokeStyle = isSel ? '#f4d28c' : (slot ? 'rgba(186,168,132,0.52)' : 'rgba(130,122,108,0.28)');
+      ctx.lineWidth = isSel ? 1.4 : 1;
+      ctx.stroke();
+      if (slot) {
+        ctx.fillStyle = slot.id === 'blood_vial' ? '#d4483e' : (slot.id === 'debug_stamina_tonic' ? '#62cb7a' : '#d8b468');
+        ctx.fillRect(sx + 4, dotY + 3, dotW - 8, dotH - 6);
+      }
+    }
+
+    ctx.restore();
+    ctx.textAlign = 'left';
+  },
+
+  /* ---------------- 商店赐福升级界面（先预分配、实时预览、再确认） ---------------- */
+  _formatPreviewStat: function (stat, val) {
+    if (typeof val !== 'number' || !isFinite(val)) return String(val);
+    if (stat === 'damageReduction' || stat === 'statusProcChance') return (val * 100).toFixed(1) + '%';
+    if (stat === 'attackSpeed' || stat === 'attackPower' || stat === 'reachMul' || stat === 'arcMul' ||
+        stat === 'riposteMul' || stat === 'attackRange' || stat === 'heavyAttackRange') {
+      return val.toFixed(3).replace(/0+$/, '').replace(/\.$/, '') + (stat.indexOf('Range') >= 0 ? '' : 'x');
+    }
+    if (stat === 'staminaRegen' || stat === 'statusBuildup') return val.toFixed(1);
+    return String(Math.round(val));
+  },
+
+  _formatPreviewDiff: function (stat, diff) {
+    if (Math.abs(diff) < 1e-6) return '';
+    var sign = diff > 0 ? '+' : '';
+    if (stat === 'damageReduction' || stat === 'statusProcChance') return sign + (diff * 100).toFixed(1) + '%';
+    if (stat === 'attackSpeed' || stat === 'attackPower' || stat === 'reachMul' || stat === 'arcMul' ||
+        stat === 'riposteMul' || stat === 'attackRange' || stat === 'heavyAttackRange') {
+      return sign + Number(diff.toFixed(3));
+    }
+    if (stat === 'staminaRegen' || stat === 'statusBuildup') return sign + Number(diff.toFixed(1));
+    return sign + Math.round(diff);
+  },
+
+  drawBlessingPanel: function (ctx, game) {
+    var run = game && game.run ? game.run : null;
+    var p = game && game.player ? game.player : null;
+    if (!run || !p || !S.Blessing) return;
+
+    var pr = this.BLESSING_PANEL_RECT;
+    var bState = game.blessingState || { cursor: 0, pendingAdds: {} };
+    var pending = bState.pendingAdds || {};
+    var cursor = bState.cursor || 0;
+    var order = (S.ATTRIBUTES && S.ATTRIBUTES.ORDER) || ['vigor', 'endurance', 'strength', 'dexterity', 'arcane'];
+    var cap = (S.Blessing.CONFIG && S.Blessing.CONFIG.attrCap) || 99;
+
+    var curPreview = S.Blessing.previewStats(run, null);
+    var nextPreview = S.Blessing.previewStats(run, pending);
+    var curLv = curPreview.currentLevel;
+    var nextLv = nextPreview.nextLevel;
+    var addedLv = nextPreview.addedLevels;
+    var totalCost = nextPreview.totalCost;
+    var unitCost = S.Blessing.cost(nextLv);
+    var mx = S.Input.mouse.x, my = S.Input.mouse.y;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(3,4,8,0.76)';
+    ctx.fillRect(0, 0, S.W, S.H);
+
+    S.drawFiligreeFrame(ctx, pr.x, pr.y, pr.w, pr.h, {
+      bg: 'rgba(9,10,15,0.96)',
+      border: 'rgba(226,194,126,0.68)',
+      inner: 'rgba(255,236,196,0.12)',
+      corner: '#f2d492',
+      diamond: 4.5,
+      r: 8
+    });
+
+    /* 标题与关闭按钮 */
+    ctx.textAlign = 'center';
+    ctx.font = '600 24px ' + S.SERIF;
+    ctx.fillStyle = '#efe0bc';
+    S.spacedText(ctx, '赐 福 升 级 · BLESSING', pr.x + pr.w / 2, pr.y + 36, 5);
+
+    var closeB = this.BLESSING_CLOSE_BTN;
+    var clHover = mx >= closeB.x && mx <= closeB.x + closeB.w && my >= closeB.y && my <= closeB.y + closeB.h;
+    S.drawFiligreeFrame(ctx, closeB.x, closeB.y, closeB.w, closeB.h, {
+      bg: clHover ? 'rgba(64,24,20,0.9)' : 'rgba(16,14,18,0.8)',
+      border: clHover ? 'rgba(244,158,128,0.82)' : 'rgba(196,174,132,0.42)',
+      corner: clHover ? '#ffd4c0' : '#c9b48a',
+      diamond: 2,
+      r: 4
+    });
+    ctx.font = '600 18px ' + S.UI_FONT;
+    ctx.fillStyle = clHover ? '#ffe6d8' : '#d6c6a6';
+    ctx.fillText('×', closeB.x + closeB.w / 2, closeB.y + 22);
+
+    ctx.strokeStyle = 'rgba(206,184,136,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pr.x + 24, pr.y + 52);
+    ctx.lineTo(pr.x + pr.w - 24, pr.y + 52);
+    ctx.stroke();
+
+    /* 左栏：等级与余魂概览 + 5 项属性预分配 */
+    var lx = pr.x + 28;
+    ctx.textAlign = 'left';
+    ctx.font = '600 16px ' + S.SERIF;
+    ctx.fillStyle = '#e8d8b6';
+    if (addedLv > 0) {
+      ctx.fillText('等级：Lv.' + curLv + '  →  ', lx, pr.y + 78);
+      var lvW = ctx.measureText('等级：Lv.' + curLv + '  →  ').width;
+      ctx.fillStyle = '#9ce2ff';
+      ctx.fillText('Lv.' + nextLv, lx + lvW, pr.y + 78);
+    } else {
+      ctx.fillText('当前等级：Lv.' + curLv, lx, pr.y + 78);
+    }
+
+    ctx.textAlign = 'right';
+    ctx.font = '600 15px ' + S.SERIF;
+    ctx.fillStyle = '#f2d896';
+    ctx.fillText('持有余魂：' + run.souls, pr.x + 406, pr.y + 78);
+
+    ctx.textAlign = 'left';
+    ctx.font = '14px ' + S.UI_FONT;
+    ctx.fillStyle = addedLv > 0 ? '#ffe49c' : 'rgba(196,184,158,0.82)';
+    ctx.fillText('本次总花费：' + totalCost + ' 魂', lx, pr.y + 104);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = run.souls >= totalCost + unitCost ? 'rgba(214,202,176,0.88)' : 'rgba(224,126,108,0.86)';
+    ctx.fillText('下一级所需：' + unitCost + ' 魂', pr.x + 406, pr.y + 104);
+
+    ctx.textAlign = 'left';
+    ctx.font = '600 15px ' + S.SERIF;
+    ctx.fillStyle = '#dfca9f';
+    ctx.fillText('核心属性分配（ATTRIBUTES）', lx, pr.y + 138);
+
+    ctx.strokeStyle = 'rgba(206,184,136,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(lx, pr.y + 150);
+    ctx.lineTo(pr.x + 406, pr.y + 150);
+    ctx.stroke();
+
+    var attrBtns = this.BLESSING_ATTR_BTNS;
+    for (var i = 0; i < attrBtns.length; i++) {
+      var ab = attrBtns[i];
+      var ak = ab.key || order[i];
+      var meta = this._attrMeta(ak);
+      var baseVal = (run.baseAttrs && run.baseAttrs[ak]) || 10;
+      var addVal = Math.max(0, Math.floor(pending[ak] || 0));
+      var previewVal = baseVal + addVal;
+      var isSel = (cursor === i);
+      var rRect = ab.row;
+      var rHover = mx >= rRect.x && mx <= rRect.x + rRect.w && my >= rRect.y && my <= rRect.y + rRect.h;
+
+      ctx.fillStyle = isSel ? 'rgba(54,44,24,0.72)' : (rHover ? 'rgba(34,30,22,0.55)' : 'rgba(255,255,255,0.03)');
+      S.roundRect(ctx, rRect.x, rRect.y, rRect.w, rRect.h, 5);
+      ctx.fill();
+      ctx.strokeStyle = isSel ? 'rgba(236,198,124,0.78)' : 'rgba(182,164,132,0.20)';
+      ctx.lineWidth = isSel ? 1.4 : 1;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.font = '600 15px ' + S.UI_FONT;
+      ctx.fillStyle = isSel ? '#fff0c8' : '#e6d8bc';
+      ctx.fillText(meta.zh + ' ' + meta.short, rRect.x + 12, rRect.y + 22);
+
+      ctx.font = '11px ' + S.UI_FONT;
+      ctx.fillStyle = 'rgba(176,164,142,0.75)';
+      ctx.fillText(meta.desc, rRect.x + 12, rRect.y + 41);
+
+      /* 当前值 → 预览值 */
+      ctx.textAlign = 'right';
+      ctx.font = '600 16px ' + S.SERIF;
+      if (addVal > 0) {
+        ctx.fillStyle = '#d4c6a8';
+        var curStr = String(baseVal);
+        var arrowStr = ' → ';
+        var nextStr = String(previewVal);
+        var nextW = ctx.measureText(nextStr).width;
+        var arrW = ctx.measureText(arrowStr).width;
+        ctx.fillStyle = '#9be2ff';
+        ctx.fillText(nextStr, rRect.x + 290, rRect.y + 26);
+        ctx.fillStyle = 'rgba(196,184,158,0.82)';
+        ctx.fillText(arrowStr, rRect.x + 290 - nextW, rRect.y + 26);
+        ctx.fillStyle = '#d4c6a8';
+        ctx.fillText(curStr, rRect.x + 290 - nextW - arrW, rRect.y + 26);
+      } else {
+        ctx.fillStyle = baseVal >= cap ? '#e09d58' : '#f0e2c4';
+        ctx.fillText(String(baseVal), rRect.x + 290, rRect.y + 26);
+      }
+
+      /* '-' 按钮 */
+      var mBtn = ab.minus;
+      var canMinus = addVal > 0;
+      var mHover = canMinus && mx >= mBtn.x && mx <= mBtn.x + mBtn.w && my >= mBtn.y && my <= mBtn.y + mBtn.h;
+      ctx.fillStyle = canMinus ? (mHover ? 'rgba(84,54,32,0.92)' : 'rgba(38,28,20,0.88)') : 'rgba(20,20,24,0.55)';
+      S.roundRect(ctx, mBtn.x, mBtn.y, mBtn.w, mBtn.h, 4);
+      ctx.fill();
+      ctx.strokeStyle = canMinus ? (mHover ? '#ffe2a6' : 'rgba(216,184,126,0.62)') : 'rgba(120,114,104,0.28)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.font = '600 18px ' + S.UI_FONT;
+      ctx.fillStyle = canMinus ? '#ffefc8' : 'rgba(128,122,112,0.45)';
+      ctx.fillText('-', mBtn.x + mBtn.w / 2, mBtn.y + 20);
+
+      /* '+' 按钮 */
+      var pBtn = ab.plus;
+      var canPlus = (previewVal < cap) && !!(S.Blessing.canLevelUp(run, ak, addedLv).ok);
+      var pHover = canPlus && mx >= pBtn.x && mx <= pBtn.x + pBtn.w && my >= pBtn.y && my <= pBtn.y + pBtn.h;
+      ctx.fillStyle = canPlus ? (pHover ? 'rgba(72,58,28,0.95)' : 'rgba(34,30,20,0.9)') : 'rgba(20,20,24,0.55)';
+      S.roundRect(ctx, pBtn.x, pBtn.y, pBtn.w, pBtn.h, 4);
+      ctx.fill();
+      ctx.strokeStyle = canPlus ? (pHover ? '#ffe8b4' : 'rgba(226,194,128,0.7)') : 'rgba(120,114,104,0.28)';
+      ctx.stroke();
+      ctx.fillStyle = canPlus ? '#ffefc8' : 'rgba(128,122,112,0.45)';
+      ctx.fillText('+', pBtn.x + pBtn.w / 2, pBtn.y + 20);
+    }
+
+    /* 确认 / 取消按钮 */
+    var cfBtn = this.BLESSING_CONFIRM_BTN;
+    var cfHover = mx >= cfBtn.x && mx <= cfBtn.x + cfBtn.w && my >= cfBtn.y && my <= cfBtn.y + cfBtn.h;
+    S.drawFiligreeFrame(ctx, cfBtn.x, cfBtn.y, cfBtn.w, cfBtn.h, {
+      bg: addedLv > 0 ? (cfHover ? 'rgba(58,42,20,0.96)' : 'rgba(38,28,14,0.92)') : (cfHover ? 'rgba(30,28,24,0.9)' : 'rgba(18,18,22,0.84)'),
+      border: addedLv > 0 ? (cfHover ? '#ffe8b4' : 'rgba(232,196,120,0.82)') : 'rgba(176,162,134,0.46)',
+      corner: addedLv > 0 ? '#fff0c4' : '#c9b48a',
+      diamond: 2.6,
+      r: 5
+    });
+    ctx.textAlign = 'center';
+    ctx.font = '600 15px ' + S.SERIF;
+    ctx.fillStyle = addedLv > 0 ? '#fff0cc' : '#d6c8ac';
+    ctx.fillText(addedLv > 0 ? ('确认赐福（-' + totalCost + '魂）') : '确认（无变更）', cfBtn.x + cfBtn.w / 2, cfBtn.y + 24);
+
+    var ccBtn = this.BLESSING_CANCEL_BTN;
+    var ccHover = mx >= ccBtn.x && mx <= ccBtn.x + ccBtn.w && my >= ccBtn.y && my <= ccBtn.y + ccBtn.h;
+    S.drawFiligreeFrame(ctx, ccBtn.x, ccBtn.y, ccBtn.w, ccBtn.h, {
+      bg: ccHover ? 'rgba(52,24,22,0.9)' : 'rgba(18,16,20,0.85)',
+      border: ccHover ? 'rgba(236,154,132,0.78)' : 'rgba(176,158,132,0.42)',
+      corner: ccHover ? '#ffd4c0' : '#c9b48a',
+      diamond: 2.4,
+      r: 5
+    });
+    ctx.fillStyle = ccHover ? '#ffe2d6' : '#d2c4a8';
+    ctx.fillText('取消', ccBtn.x + ccBtn.w / 2, ccBtn.y + 24);
+
+    /* 中缝线 */
+    var divX = pr.x + 422;
+    ctx.strokeStyle = 'rgba(206,184,136,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(divX, pr.y + 66);
+    ctx.lineTo(divX, pr.y + pr.h - 42);
+    ctx.stroke();
+
+    /* 右栏：全部衍生数值「当前 → 预览」对比 */
+    var rx = divX + 24;
+    var rw = pr.x + pr.w - 28 - rx;
+    ctx.textAlign = 'left';
+    ctx.font = '600 15px ' + S.SERIF;
+    ctx.fillStyle = '#dfca9f';
+    ctx.fillText('衍生数值对比（当前 → 预览）', rx, pr.y + 78);
+
+    var compareStats = [
+      { key: 'maxHp', label: '生命上限' },
+      { key: 'maxStamina', label: '精力上限' },
+      { key: 'staminaRegen', label: '精力回复 (/s)' },
+      { key: 'moveSpeed', label: '移动速度' },
+      { key: 'guardSpeed', label: '举盾移速' },
+      { key: 'attackSpeed', label: '攻击速度' },
+      { key: 'attackPower', label: '攻击倍率' },
+      { key: 'reachMul', label: '距离系数' },
+      { key: 'arcMul', label: '扇角系数' },
+      { key: 'attackDistance', label: '轻击距离 (px)' },
+      { key: 'heavyAttackDistance', label: '重击距离 (px)' },
+      { key: 'attackRange', label: '轻击张角 (rad)' },
+      { key: 'heavyAttackRange', label: '重击张角 (rad)' },
+      { key: 'sectorArea', label: '轻击扇区 (px²)' },
+      { key: 'heavySectorArea', label: '重击扇区 (px²)' },
+      { key: 'damageReduction', label: '伤害减免' },
+      { key: 'poise', label: '强韧度' },
+      { key: 'riposteMul', label: '处决倍率' },
+      { key: 'statusBuildup', label: '感应积蓄' },
+      { key: 'statusProcChance', label: '感应触发率' }
+    ];
+
+    var rowStartY = pr.y + 100;
+    var rowStep = 22;
+    for (var si = 0; si < compareStats.length; si++) {
+      var stMeta = compareStats[si];
+      var ry3 = rowStartY + si * rowStep;
+      var cVal = curPreview.stats[stMeta.key];
+      var nVal = nextPreview.stats[stMeta.key];
+      var diff = (typeof nVal === 'number' && typeof cVal === 'number') ? (nVal - cVal) : 0;
+      var changed = Math.abs(diff) > 1e-6;
+
+      if (si % 2 === 0) {
+        ctx.fillStyle = changed ? 'rgba(136,212,255,0.06)' : 'rgba(255,255,255,0.028)';
+        ctx.fillRect(rx - 6, ry3 - 14, rw + 12, 19);
+      } else if (changed) {
+        ctx.fillStyle = 'rgba(136,212,255,0.045)';
+        ctx.fillRect(rx - 6, ry3 - 14, rw + 12, 19);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.font = '13px ' + S.UI_FONT;
+      ctx.fillStyle = changed ? '#e8f4ff' : 'rgba(202,190,166,0.82)';
+      ctx.fillText(stMeta.label, rx, ry3);
+
+      var curText = this._formatPreviewStat(stMeta.key, cVal);
+      ctx.textAlign = 'right';
+      if (changed) {
+        var nextText = this._formatPreviewStat(stMeta.key, nVal);
+        var diffText = '(' + this._formatPreviewDiff(stMeta.key, diff) + ')';
+        ctx.font = '600 13px ' + S.SERIF;
+        var diffW = ctx.measureText(diffText).width;
+        ctx.fillStyle = diff > 0 ? '#9be2ff' : '#f49a86';
+        ctx.fillText(diffText, rx + rw, ry3);
+
+        var nextShow = curText + ' → ' + nextText;
+        ctx.fillStyle = '#ffe8a8';
+        ctx.fillText(nextShow, rx + rw - diffW - 8, ry3);
+      } else {
+        ctx.font = '600 13px ' + S.SERIF;
+        ctx.fillStyle = '#d4c6a8';
+        ctx.fillText(curText, rx + rw, ry3);
+      }
+    }
+
+    ctx.textAlign = 'center';
+    ctx.font = '13px ' + S.UI_FONT;
+    ctx.fillStyle = 'rgba(176,164,142,0.68)';
+    ctx.fillText('W/S 或 ↑/↓ 选择属性 · A/D 或 ←/→ 增减 · Enter 确认 · Esc 放弃并关闭', pr.x + pr.w / 2, pr.y + pr.h - 16);
 
     ctx.restore();
     ctx.textAlign = 'left';

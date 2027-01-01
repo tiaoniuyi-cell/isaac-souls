@@ -73,6 +73,7 @@ S.Player = class Player {
     this.flash = 0;
     this.hurtFlash = 0;
     this.riposteTarget = null;
+    this.useItem = null;
     this.blocking = false;
     this.walkT = Math.random() * 10;
     this.footT = 0;
@@ -81,22 +82,37 @@ S.Player = class Player {
   }
 
   recalcStats() {
-    var oldMaxHp = this.hpMax || 1;
+    var oldHp = this.hp;
+    var oldMaxHp = this.hpMax || 0;
+    var oldSt = this.st;
+    var oldMaxSt = this.stMax || 0;
     var base = S.Stats.computePlayerStats(this.attrs);
     var run = (S.Game && S.Game.run) ? S.Game.run : null;
     var stats = (S.Mods && S.Mods.compute) ? S.Mods.compute(base, run).stats : base;
     this.stats = stats;
 
-    /* 占位规则：maxHp 变化同步规则 */
-    var newMaxHp = stats.maxHp;
-    if (newMaxHp > oldMaxHp) {
-      this.hp = Math.min(newMaxHp, this.hp + (newMaxHp - oldMaxHp));
-    } else if (newMaxHp < oldMaxHp) {
-      this.hp = Math.min(this.hp, newMaxHp);
+    /* 最大生命变化时按比例缩放当前生命（存活至少保留 1，死亡不复活） */
+    var newMaxHp = Math.max(1, stats.maxHp);
+    if (this.dead || oldHp <= 0) {
+      this.hp = 0;
+    } else if (oldMaxHp <= 0) {
+      this.hp = newMaxHp;
+    } else {
+      this.hp = S.clamp(Math.max(1, Math.round((oldHp / oldMaxHp) * newMaxHp)), 1, newMaxHp);
     }
     this.hpMax = newMaxHp;
-    this.stMax = stats.maxStamina;
-    this.st = Math.min(this.st, this.stMax);
+
+    /* 精力上限变化时按比例缩放当前精力 */
+    var newMaxSt = Math.max(1, stats.maxStamina);
+    if (oldSt <= 0) {
+      this.st = 0;
+    } else if (oldMaxSt <= 0) {
+      this.st = newMaxSt;
+    } else {
+      this.st = S.clamp(Math.max(1, Math.round((oldSt / oldMaxSt) * newMaxSt)), 1, newMaxSt);
+    }
+    this.stMax = newMaxSt;
+
     this.stRegen = stats.staminaRegen;
     this.speed = stats.moveSpeed;
     this.guardSpeed = stats.guardSpeed;
@@ -161,6 +177,7 @@ S.Player = class Player {
       case 'roll': this.updateRoll(dt); break;
       case 'attack': this.updateAttack(dt); break;
       case 'riposte': this.updateRiposte(dt); break;
+      case 'use_item': this.updateUseItem(dt); break;
       case 'hurt': this.updateHurt(dt); break;
     }
 
@@ -207,6 +224,8 @@ S.Player = class Player {
     if (inp.mouse.rightHit && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
     if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
     if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
+    var useItemKey = (S.ConsumableConfig && S.ConsumableConfig.keys && S.ConsumableConfig.keys.use) || 'KeyR';
+    if (inp.justPressed(useItemKey) && this.startUseConsumable()) { return; }
 
     this.walk(dt, this.speed);
   }
@@ -229,8 +248,82 @@ S.Player = class Player {
     if (inp.mouse.rightHit && this.st >= ms.heavy.stam * 0.6) { this.startAttack('heavy', aim); return; }
     if (inp.justPressed('KeyE')) { S.Game.interact(); return; }
     if (inp.justPressed('KeyQ') && S.Game && S.Game.useActiveItem) { S.Game.useActiveItem(); }
+    var useItemKey = (S.ConsumableConfig && S.ConsumableConfig.keys && S.ConsumableConfig.keys.use) || 'KeyR';
+    if (inp.justPressed(useItemKey) && this.startUseConsumable()) { return; }
 
     this.walk(dt, this.guardSpeed);
+  }
+
+  startUseConsumable(id) {
+    if (!this.alive || (this.state !== 'idle' && this.state !== 'guard')) return false;
+    var run = (S.Game && S.Game.run) ? S.Game.run : null;
+    if (!run) return false;
+
+    var targetId = id;
+    var def = null;
+    if (typeof targetId === 'string' && targetId) {
+      if (!(run.consumables && run.consumables[targetId] > 0)) return false;
+      def = S.Content ? S.Content.get(targetId) : null;
+    } else {
+      var sel = typeof run.getSelectedConsumable === 'function' ? run.getSelectedConsumable() : null;
+      if (!sel || !(sel.count > 0)) return false;
+      targetId = sel.id;
+      def = sel.def || (S.Content ? S.Content.get(targetId) : null);
+    }
+    if (!def || def.kind !== 'consumable') return false;
+
+    var cfg = S.ConsumableConfig || {};
+    var dur = (typeof def.useTime === 'number' && isFinite(def.useTime) && def.useTime >= 0)
+      ? def.useTime
+      : (typeof cfg.defaultUseTime === 'number' ? cfg.defaultUseTime : 0.35);
+    var moveMul = (typeof def.moveMul === 'number' && isFinite(def.moveMul) && def.moveMul >= 0)
+      ? def.moveMul
+      : (typeof cfg.defaultMoveMul === 'number' ? cfg.defaultMoveMul : 0.5);
+    var interruptible = (def.interruptible !== undefined)
+      ? !!def.interruptible
+      : (cfg.defaultInterruptible !== undefined ? !!cfg.defaultInterruptible : true);
+
+    this.state = 'use_item';
+    this.t = 0;
+    this.blocking = false;
+    this.parryT = 0;
+    this.useItem = {
+      id: targetId,
+      def: def,
+      dur: dur,
+      moveMul: moveMul,
+      interruptible: interruptible
+    };
+    return true;
+  }
+
+  updateUseItem(dt) {
+    var u = this.useItem;
+    if (!u) {
+      this.state = 'idle';
+      this.t = 0;
+      return;
+    }
+    this.face = this.aim;
+    this.blocking = false;
+    /* 使用期间禁止攻击、翻滚、举盾、弹反、处决，按 moveMul 减速移动 */
+    this.walk(dt, this.speed * u.moveMul);
+
+    if (this.t >= u.dur) {
+      var useId = u.id;
+      this.useItem = null;
+      this.state = 'idle';
+      this.t = 0;
+      var run = (S.Game && S.Game.run) ? S.Game.run : null;
+      if (run && typeof run.useConsumable === 'function') {
+        run.useConsumable(useId, {
+          run: run,
+          game: S.Game || null,
+          player: this,
+          world: S.World || null
+        });
+      }
+    }
   }
 
   startRoll() {
@@ -544,7 +637,12 @@ S.Player = class Player {
       return dmg;
     }
 
-    if (!blocked && this.state !== 'roll' && this.state !== 'riposte') {
+    if (this.state === 'use_item' && this.useItem && this.useItem.interruptible !== false) {
+      this.useItem = null;
+    }
+
+    if (!blocked && this.state !== 'roll' && this.state !== 'riposte' &&
+        !(this.state === 'use_item' && this.useItem && this.useItem.interruptible === false)) {
       if (!(this.state === 'hurt' && this.hurtDur > 0.5)) this.hurtDur = this.normalHurtDur;
       this.state = 'hurt';
       this.t = 0;
@@ -559,6 +657,8 @@ S.Player = class Player {
     this.dead = true;
     this.deathT = 0;
     this.state = 'dead';
+    this.useItem = null;
+    this.blocking = false;
     this.vx = 0; this.vy = 0;
     S.Audio.death();
     S.fx.burst(this.x, this.y, 30, 'rgba(150,30,25,0.9)', 320, 2.6, 1.0);
@@ -614,8 +714,17 @@ S.ENEMY_STATS = {
 
 S.Enemy = class Enemy {
   constructor(spawn) {
-    var st = S.ENEMY_STATS[spawn.type];
-    if (!st) st = S.ENEMY_STATS.hollow;
+    var stRaw = S.ENEMY_STATS[spawn.type];
+    if (!stRaw) stRaw = S.ENEMY_STATS.hollow;
+    var floor = spawn.floor || (S.Game && S.Game.floor) || 1;
+    var st = Object.assign({}, stRaw);
+    var hpMul = (S.Difficulty && S.Difficulty.enemyHpMul) ? S.Difficulty.enemyHpMul(floor) : 1;
+    var dmgMul = (S.Difficulty && S.Difficulty.enemyDmgMul) ? S.Difficulty.enemyDmgMul(floor) : 1;
+    var poiseMul = (S.Difficulty && S.Difficulty.enemyPoiseMul) ? S.Difficulty.enemyPoiseMul(floor) : 1;
+    st.maxHp = Math.max(1, Math.round(st.maxHp * hpMul));
+    st.attackPower = Math.max(0, Math.round(st.attackPower * dmgMul));
+    st.poise = Math.max(1, Math.round(st.poise * poiseMul));
+
     this.type = spawn.type;
     this.stats = st;
     this.spawn = { x: spawn.x, y: spawn.y };
@@ -924,8 +1033,17 @@ S.Enemy = class Enemy {
  *  灰烬之王 · 余焰
  * ===================================================================== */
 S.Boss = class Boss {
-  constructor(x, y) {
-    var st = S.ENEMY_STATS.boss;
+  constructor(x, y, floor) {
+    var stRaw = S.ENEMY_STATS.boss;
+    var fl = floor || (S.Game && S.Game.floor) || 1;
+    var st = Object.assign({}, stRaw);
+    var hpMul = (S.Difficulty && S.Difficulty.enemyHpMul) ? S.Difficulty.enemyHpMul(fl) : 1;
+    var dmgMul = (S.Difficulty && S.Difficulty.enemyDmgMul) ? S.Difficulty.enemyDmgMul(fl) : 1;
+    var poiseMul = (S.Difficulty && S.Difficulty.enemyPoiseMul) ? S.Difficulty.enemyPoiseMul(fl) : 1;
+    st.maxHp = Math.max(1, Math.round(st.maxHp * hpMul));
+    st.attackPower = Math.max(0, Math.round(st.attackPower * dmgMul));
+    st.poise = Math.max(1, Math.round(st.poise * poiseMul));
+
     this.stats = st;
     this.x = x;
     this.y = y;

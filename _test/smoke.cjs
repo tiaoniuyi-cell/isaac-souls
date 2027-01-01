@@ -59,8 +59,8 @@ global.performance = { now: () => Date.now() };
 
 global.__SOULS_TEST__ = true;
 
-/* ---------------- 载入全部 10 个模块 ---------------- */
-const MODULES = ['core.js', 'content.js', 'effects.js', 'biomes.js', 'world.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js', 'debug.js'];
+/* ---------------- 载入全部 11 个模块 ---------------- */
+const MODULES = ['core.js', 'content.js', 'effects.js', 'blessing.js', 'biomes.js', 'world.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js', 'debug.js'];
 for (const f of MODULES) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), { filename: f });
 }
@@ -174,18 +174,22 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.4.0', '当前发布版本号为 0.4.0（' + S.VERSION + '）');
+  assert(S.VERSION === '0.5.0', '当前发布版本号为 0.5.0（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
-  assert(S.versionLabel() === 'v' + S.VERSION, '版本显示标签正确（' + S.versionLabel() + '）');
+  assert(S.VERSION_DATE === '2027-01-01', '版本日期为 2027-01-01（' + S.VERSION_DATE + '）');
+  assert(S.versionLabel() === 'v0.5.0' && S.versionLabel() === 'v' + S.VERSION,
+    '版本显示标签为 v0.5.0（' + S.versionLabel() + '）');
   const changelogPath = path.join(ROOT, 'CHANGELOG.md');
   const changelogText = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
-  assert(changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
+  assert(changelogText.indexOf('## [v0.5.0]') >= 0 && changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
     'CHANGELOG.md 包含当前版本条目（v' + S.VERSION + '）');
   assert(S.Biomes && S.World && S.Renderer && S.HUD && S.Game && S.Player && S.Boss,
     '全部核心旧模块正确挂载至 window.S');
   assert(S.RNG && S.Content && S.Pools && S.Mods && S.Events && S.Run && S.Debug,
     '全部 v0.4.0 新增底层模块（RNG / Content / Pools / Mods / Events / Run / Debug）正确挂载至 window.S');
+  assert(S.Blessing && S.Difficulty && S.ConsumableConfig,
+    '全部 v0.5.0 新增模块（Blessing / Difficulty / ConsumableConfig）正确挂载至 window.S');
   assert(!fs.existsSync(path.join(ROOT, 'js', 'main.js')), '已清理旧版单体 js/main.js');
 
   console.log('【九大魂系经典地图配置】');
@@ -1249,8 +1253,9 @@ try {
   const baseMaxHp = plMod.hpMax;
   plMod.hp = 80;
   game.run.addItem('test_hp_relic');
-  assert(plMod.hpMax === baseMaxHp + 40 && plMod.hp === 120,
-    '获得增加 maxHp 道具时 player.recalcStats() 同步提升当前生命');
+  const expectedPropHp = Math.round(80 / baseMaxHp * (baseMaxHp + 40));
+  assert(plMod.hpMax === baseMaxHp + 40 && plMod.hp === expectedPropHp,
+    '获得增加 maxHp 道具时 player.recalcStats() 按比例缩放当前生命（80 -> ' + expectedPropHp + '）');
   const expHp = S.Mods.explain('maxHp');
   assert(expHp && expHp.delta === 40 && expHp.entries.length === 1 && expHp.entries[0].source === '测试生命护符',
     '局内 S.Mods.explain("maxHp") 准确显示来源与差值');
@@ -1631,6 +1636,774 @@ try {
 
   S.Debug.seed(13579);
   assert(game.seed === 13579 && game.run && game.run.seed === 13579, 'S.Debug.seed(13579) 以指定种子重开新局');
+
+  /* ==================================================================
+   *  v0.5.0 赐福升级与消耗品栏 10 项验收测试组（工作包 E）
+   * ================================================================== */
+
+  /* 1. 升级价格与上限校验 */
+  console.log('【v0.5.0-1. 升级价格递增 / 魂不足 / 属性上限校验】');
+  assert(S.Blessing.CONFIG.attrCap === 99, 'S.Blessing.CONFIG.attrCap 为 99');
+  let costMonoOk = true;
+  let prevCost = 0;
+  for (let lv = 1; lv <= 30; lv++) {
+    const c = S.Blessing.cost(lv);
+    if (!Number.isInteger(c) || c <= 0 || (lv > 1 && c <= prevCost)) {
+      costMonoOk = false;
+    }
+    prevCost = c;
+  }
+  assert(costMonoOk, 'Lv1~Lv30 升级价格均为正整数且严格单调递增（Lv1=' + S.Blessing.cost(1) + ', Lv30=' + S.Blessing.cost(30) + '）');
+  assert(S.Blessing.totalCost(1, 0) === 0 &&
+    S.Blessing.totalCost(1, 3) === S.Blessing.cost(1) + S.Blessing.cost(2) + S.Blessing.cost(3),
+    'S.Blessing.totalCost 累计价格计算准确');
+
+  game.startRun('lothric', 'vagabond', 5101);
+  clearKeys();
+  const lv1Cost = S.Blessing.cost(1);
+  const vigor0 = game.run.baseAttrs.vigor;
+  game.run.souls = lv1Cost - 1;
+  const cantPoor = S.Blessing.canLevelUp(game.run, 'vigor');
+  assert(cantPoor && cantPoor.ok === false && cantPoor.reason === 'insufficient_souls',
+    '魂不足时 canLevelUp 返回 insufficient_souls');
+  assert(S.Blessing.levelUp(game.run, 'vigor') === false &&
+    game.run.souls === lv1Cost - 1 && game.run.level === 1 &&
+    game.run.baseAttrs.vigor === vigor0 && game.player.attrs.vigor === vigor0,
+    '魂不足时 levelUp 返回 false 且不扣魂、不升等级、不改属性');
+
+  game.run.souls = 100000;
+  game.run.baseAttrs.vigor = S.Blessing.CONFIG.attrCap;
+  const cantCap = S.Blessing.canLevelUp(game.run, 'vigor');
+  assert(cantCap && cantCap.ok === false && cantCap.reason === 'attr_capped',
+    '属性达到 attrCap(99) 时 canLevelUp 返回 attr_capped');
+  assert(S.Blessing.levelUp(game.run, 'vigor') === false &&
+    game.run.souls === 100000 && game.run.level === 1 &&
+    game.run.baseAttrs.vigor === 99,
+    '属性达到上限时 levelUp 返回 false 且不扣魂不超限');
+  assert(S.Blessing.canLevelUp(game.run, 'invalid_attr').reason === 'invalid_attr' &&
+    S.Blessing.levelUp(game.run, 'invalid_attr') === false,
+    '非法属性键拒绝升级');
+
+  /* 2. 升级扣魂、属性同步、衍生数值精度与跨层保持 */
+  console.log('【v0.5.0-2. 升级扣魂 / 属性同步 / 衍生数值叠加 Mods 与跨层保持】');
+  game.startRun('lothric', 'vagabond', 5102);
+  clearKeys();
+  game.run.addItem('test_hp_relic');
+  game.run.souls = 5000;
+  const cLv1 = S.Blessing.cost(1);
+  const cLv2 = S.Blessing.cost(2);
+  const lvRes1 = S.Blessing.levelUp(game.run, 'strength');
+  const lvRes2 = S.Blessing.levelUp(game.run, 'vigor');
+  assert(lvRes1 && lvRes1.ok && lvRes2 && lvRes2.ok, '连续升级 strength 与 vigor 成功');
+  assert(game.run.souls === 5000 - cLv1 - cLv2 && game.run.level === 3,
+    '升级扣魂精确且 run.level 正确递增（余魂=' + game.run.souls + ', Lv=' + game.run.level + '）');
+  assert(S.ATTRIBUTES.ORDER.every(k => game.run.baseAttrs[k] === game.player.attrs[k]),
+    '升级后 run.baseAttrs 与 player.attrs 逐项同步');
+
+  const expectedAfterUp = S.Mods.apply(
+    S.Stats.computePlayerStats(game.run.baseAttrs),
+    S.Mods.collectFromRun(game.run)
+  ).stats;
+  const statKeys20 = [
+    'maxHp', 'maxStamina', 'staminaRegen', 'moveSpeed', 'guardSpeed',
+    'attackSpeed', 'attackPower', 'reachMul', 'arcMul', 'attackDistance',
+    'heavyAttackDistance', 'attackRange', 'heavyAttackRange', 'sectorArea',
+    'heavySectorArea', 'damageReduction', 'poise', 'riposteMul',
+    'statusBuildup', 'statusProcChance'
+  ];
+  assert(statKeys20.every(k => game.player.stats[k] === expectedAfterUp[k]),
+    '升级后 player.stats 20 项衍生数值精确等于 computePlayerStats(新属性) 叠加 S.Mods');
+
+  killCurrentBoss();
+  game.descend('siofra');
+  assert(game.floor === 2 && game.run.level === 3 &&
+    S.ATTRIBUTES.ORDER.every(k => game.run.baseAttrs[k] === game.player.attrs[k]) &&
+    statKeys20.every(k => game.player.stats[k] === expectedAfterUp[k]),
+    'enterFloor 跨层后等级、baseAttrs 与 player.attrs 及 20 项衍生数值完整保持');
+
+  game.enterFloor(true, 'siofra');
+  assert(S.ATTRIBUTES.ORDER.every(k => game.run.baseAttrs[k] === game.player.attrs[k]) &&
+    statKeys20.every(k => game.player.stats[k] === expectedAfterUp[k]),
+    'enterFloor(fresh=true) 新建玩家实例时同样精确同步已升级属性与衍生数值');
+
+  /* 3. 生命与精力按比例缩放边界 */
+  console.log('【v0.5.0-3. 生命与精力上限变化按比例缩放（完整边界）】');
+  S.Content.register({
+    id: 'test_stamina_relic',
+    kind: 'passive',
+    name: { zh: '测试精力护符' },
+    desc: { zh: '测试用 maxStamina +50 修正' },
+    tags: ['debug'],
+    pools: [],
+    modifiers: [{ stat: 'maxStamina', op: 'add', value: 50 }]
+  });
+
+  game.startRun('lothric', 'vagabond', 5103);
+  clearKeys();
+  const pScale = game.player;
+  game.run.souls = 5000;
+
+  /* 生命边界：满血保持满血 */
+  pScale.hp = pScale.hpMax;
+  S.Blessing.levelUp(game.run, 'vigor');
+  assert(pScale.hp === pScale.hpMax, '满血升级生命上限后保持满血（' + pScale.hp + '/' + pScale.hpMax + '）');
+
+  /* 生命边界：1 血存活至少保留 1（上限上升与上限下降） */
+  pScale.hp = 1;
+  game.run.addItem('test_hp_relic');
+  assert(pScale.hp >= 1 && pScale.hp === Math.max(1, Math.round(1 / (pScale.hpMax - 40) * pScale.hpMax)),
+    '1 血时上限上升至少保留 1 血（hp=' + pScale.hp + '）');
+  pScale.hp = 1;
+  game.run.removeItem('test_hp_relic');
+  assert(pScale.hp === 1, '1 血时上限下降仍至少保留 1 血');
+
+  /* 生命边界：部分血量上限上升与下降按比例下调并钳位 */
+  game.run.addItem('test_hp_relic');
+  const highMaxHp = pScale.hpMax;
+  pScale.hp = 100;
+  game.run.removeItem('test_hp_relic');
+  const lowMaxHp = pScale.hpMax;
+  assert(pScale.hp === S.clamp(Math.max(1, Math.round(100 / highMaxHp * lowMaxHp)), 1, lowMaxHp) &&
+    pScale.hp < 100 && pScale.hp <= pScale.hpMax,
+    '部分血量上限下降按比例下调并钳位（100/' + highMaxHp + ' -> ' + pScale.hp + '/' + lowMaxHp + '）');
+  game.run.addItem('test_hp_relic');
+  pScale.hp = pScale.hpMax;
+  game.run.removeItem('test_hp_relic');
+  assert(pScale.hp === pScale.hpMax, '满血时上限下降后依然保持新满血上限');
+
+  /* 生命边界：死亡 / hp <= 0 不复活 */
+  pScale.hp = 0;
+  pScale.dead = true;
+  game.run.addItem('test_hp_relic');
+  assert(pScale.hp === 0 && pScale.dead === true, '死亡状态下上限提升不会复活（hp=0, dead=true）');
+  game.run.removeItem('test_hp_relic');
+  pScale.dead = false;
+  pScale.hp = 0;
+  pScale.recalcStats();
+  assert(pScale.hp === 0, 'hp <= 0 时 recalcStats 保持 0 血不复活');
+
+  /* 精力边界：满精力 / 1 精力 / 部分精力 / 上限下降 / 0 精力 */
+  game.startRun('lothric', 'vagabond', 5104);
+  const pSt = game.player;
+  game.run.souls = 5000;
+  pSt.st = pSt.stMax;
+  S.Blessing.levelUp(game.run, 'endurance');
+  assert(pSt.st === pSt.stMax, '满精力升级耐力后保持满精力（' + pSt.st + '/' + pSt.stMax + '）');
+
+  const stBaseMax = pSt.stMax;
+  pSt.st = 50;
+  game.run.addItem('test_stamina_relic');
+  const stHighMax = pSt.stMax;
+  const stAfterUp = Math.round(50 / stBaseMax * stHighMax);
+  assert(pSt.st === stAfterUp, '部分精力上限上升按比例缩放（50/' + stBaseMax + ' -> ' + pSt.st + '/' + stHighMax + '）');
+  game.run.removeItem('test_stamina_relic');
+  assert(pSt.st === Math.round(stAfterUp / stHighMax * pSt.stMax) && pSt.st <= pSt.stMax,
+    '部分精力上限下降按比例下调并钳位（' + pSt.st + '/' + pSt.stMax + '）');
+
+  pSt.st = 1;
+  game.run.addItem('test_stamina_relic');
+  assert(pSt.st >= 1, '1 精力上限上升至少保留 1');
+  pSt.st = 1;
+  game.run.removeItem('test_stamina_relic');
+  assert(pSt.st === 1, '1 精力上限下降仍至少保留 1');
+  pSt.st = 0;
+  game.run.addItem('test_stamina_relic');
+  assert(pSt.st === 0, '0 精力上限变化时保持 0');
+
+  /* 4. 升级界面预分配取消 / 确认 / 空确认 */
+  console.log('【v0.5.0-4. 升级界面预分配取消（Esc/closeBlessing）、确认（Enter/applyBatch）与 0 点确认】');
+  let ev4LevelUp = 0, ev4Spend = 0;
+  S.Events.on('levelUp', () => { ev4LevelUp++; }, 'global');
+  S.Events.on('soulsSpend', () => { ev4Spend++; }, 'global');
+
+  game.startRun('lothric', 'vagabond', 5105);
+  clearKeys();
+  game.run.souls = 2000;
+  putPlayerIn(W.shopRoom, 0, 0);
+  game.player.x = W.blessingPoint.x;
+  game.player.y = W.blessingPoint.y;
+
+  /* 4a: 预分配后按 Esc 取消 */
+  S.Input.pressed['KeyE'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingOpen === true, '在商店赐福点按 E 打开升级界面');
+  const snap4 = {
+    souls: game.run.souls,
+    level: game.run.level,
+    attrs: Object.assign({}, game.run.baseAttrs),
+    hpMax: game.player.hpMax
+  };
+  S.Input.pressed['KeyD'] = true; // vigor +1
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyS'] = true; // cursor -> endurance
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyD'] = true; // endurance +1
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingState.pendingAdds.vigor === 1 && game.blessingState.pendingAdds.endurance === 1,
+    '键盘 D/S 预分配点数写入 pendingAdds');
+  assert(game.run.souls === snap4.souls && game.run.level === snap4.level &&
+    game.run.baseAttrs.vigor === snap4.attrs.vigor && ev4LevelUp === 0 && ev4Spend === 0,
+    '预分配期间不修改实际魂、等级、属性且不发事件');
+  S.Input.pressed['Escape'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingOpen === false && game.run.souls === snap4.souls && game.run.level === snap4.level &&
+    game.run.baseAttrs.vigor === snap4.attrs.vigor && game.run.baseAttrs.endurance === snap4.attrs.endurance &&
+    game.player.hpMax === snap4.hpMax && ev4LevelUp === 0 && ev4Spend === 0,
+    '预分配后按 Esc 取消不产生任何改动、不扣魂不发事件');
+
+  /* 4b: 鼠标点击加点后调用 closeBlessing() 取消 */
+  game.openBlessing();
+  const strPlusBtn = S.HUD.BLESSING_ATTR_BTNS[2].plus;
+  S.Input.mouse.x = strPlusBtn.x + strPlusBtn.w / 2;
+  S.Input.mouse.y = strPlusBtn.y + strPlusBtn.h / 2;
+  S.Input.mouse.leftHit = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingState.pendingAdds.strength === 1, '鼠标点击 + 按钮可预分配 strength');
+  game.closeBlessing();
+  assert(game.blessingOpen === false && game.run.souls === snap4.souls && game.run.level === snap4.level &&
+    game.run.baseAttrs.strength === snap4.attrs.strength && ev4LevelUp === 0 && ev4Spend === 0,
+    '预分配后调用 closeBlessing() 取消不产生任何改动、不扣魂不发事件');
+
+  /* 4c: pendingAdds 全 0 时确认仅关闭，不扣魂不发事件 */
+  game.openBlessing();
+  S.Input.pressed['Enter'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingOpen === false && game.run.souls === snap4.souls &&
+    game.run.level === snap4.level && ev4LevelUp === 0 && ev4Spend === 0,
+    'pendingAdds 为 0 时按 Enter 仅关闭界面，不扣魂不发事件');
+
+  /* 4d: 预分配后按 Enter 确认一次性扣魂生效 */
+  game.openBlessing();
+  S.Input.pressed['KeyD'] = true; // vigor +1
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyS'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyS'] = true; // strength
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyD'] = true; // strength +1
+  game.update(1 / 60);
+  S.Input.endFrame();
+  const batchCost = S.Blessing.totalCost(1, 2);
+  S.Input.pressed['Enter'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingOpen === false && game.run.souls === 2000 - batchCost && game.run.level === 3 &&
+    game.run.baseAttrs.vigor === snap4.attrs.vigor + 1 &&
+    game.run.baseAttrs.strength === snap4.attrs.strength + 1 &&
+    game.player.attrs.vigor === snap4.attrs.vigor + 1 &&
+    game.player.hpMax > snap4.hpMax &&
+    ev4Spend === 1 && ev4LevelUp === 2,
+    '预分配后按 Enter 确认一次性扣魂（' + batchCost + '）、升 2 级并同步属性与事件');
+
+  /* 4e: S.Blessing.applyBatch 直接校验 */
+  assert(S.Blessing.applyBatch(game.run, { vigor: 0, endurance: 0 }) === false,
+    'applyBatch 传入全 0 预分配返回 false');
+  const bRes = S.Blessing.applyBatch(game.run, { arcane: 1 });
+  assert(bRes && bRes.ok && bRes.totalCost === S.Blessing.cost(3) && bRes.level === 4 &&
+    game.run.baseAttrs.arcane === snap4.attrs.arcane + 1,
+    'applyBatch 直接调用正常扣魂并生效');
+  S.Events.offByTag('global');
+
+  /* 5. levelUp / soulsSpend / consumableUse 事件参数与重开局防泄漏 */
+  console.log('【v0.5.0-5. 新增事件参数完整性与重开局无残留监听器】');
+  const ev5 = { levelUp: [], soulsSpend: [], consumableUse: [] };
+  S.Events.on('levelUp', p => ev5.levelUp.push(p), 'global');
+  S.Events.on('soulsSpend', p => ev5.soulsSpend.push(p), 'global');
+  S.Events.on('consumableUse', p => ev5.consumableUse.push(p), 'global');
+
+  game.startRun('lothric', 'vagabond', 5106);
+  clearKeys();
+  game.run.souls = 1000;
+  const oldVig5 = game.run.baseAttrs.vigor;
+  const cost5 = S.Blessing.cost(1);
+  S.Blessing.levelUp(game.run, 'vigor');
+  assert(ev5.levelUp.length === 1 &&
+    ev5.levelUp[0].attr === 'vigor' &&
+    ev5.levelUp[0].from === oldVig5 &&
+    ev5.levelUp[0].to === oldVig5 + 1 &&
+    ev5.levelUp[0].level === 2 &&
+    ev5.levelUp[0].cost === cost5,
+    'levelUp 事件触发且载荷 { attr, from, to, level, cost } 完整精确');
+  assert(ev5.soulsSpend.length === 1 &&
+    ev5.soulsSpend[0].amount === cost5 &&
+    ev5.soulsSpend[0].reason === 'blessing' &&
+    ev5.soulsSpend[0].total === 1000 - cost5,
+    'soulsSpend 事件触发且载荷 { amount, reason, total } 完整精确');
+
+  game.run.addItem('blood_vial');
+  game.player.hp = 60;
+  game.run.useConsumable('blood_vial', { run: game.run, game, player: game.player });
+  assert(ev5.consumableUse.length === 1 &&
+    ev5.consumableUse[0].id === 'blood_vial' &&
+    ev5.consumableUse[0].remaining === 0 &&
+    ev5.consumableUse[0].player === game.player,
+    'consumableUse 事件触发且载荷 { id, remaining, player } 完整精确');
+
+  S.Events.offByTag('global');
+  /* 注入局内监听器并验证 startRun / openClassSelect / toTitle 均清理干净 */
+  S.Events.on('levelUp', () => {});
+  S.Events.on('soulsSpend', () => {}, 'item:leak5');
+  S.Events.on('consumableUse', () => {});
+  game.startRun('lothric', 'vagabond', 5107);
+  assert(S.Events.listenerCount('levelUp') === 0 &&
+    S.Events.listenerCount('soulsSpend') === 0 &&
+    S.Events.listenerCount('consumableUse') === 0,
+    'startRun 后 levelUp / soulsSpend / consumableUse 无残留监听器');
+
+  S.Events.on('levelUp', () => {});
+  S.Events.on('soulsSpend', () => {});
+  S.Events.on('consumableUse', () => {});
+  game.openClassSelect();
+  assert(S.Events.listenerCount('levelUp') === 0 &&
+    S.Events.listenerCount('soulsSpend') === 0 &&
+    S.Events.listenerCount('consumableUse') === 0 &&
+    S.Events.listenerCount() === 0,
+    'openClassSelect 后无任何残留监听器');
+
+  game.startRun('lothric', 'vagabond', 5108);
+  S.Events.on('levelUp', () => {});
+  S.Events.on('soulsSpend', () => {});
+  S.Events.on('consumableUse', () => {});
+  game.toTitle();
+  assert(S.Events.listenerCount('levelUp') === 0 &&
+    S.Events.listenerCount('soulsSpend') === 0 &&
+    S.Events.listenerCount('consumableUse') === 0 &&
+    S.Events.listenerCount() === 0,
+    'toTitle 后无任何残留监听器');
+
+  /* 6. 1~5 层商店赐福点与界面交互冻结 */
+  console.log('【v0.5.0-6. 第 1~5 层商店赐福点、靠近交互与打开期间战斗/计时冻结】');
+  const floorBiomes = ['lothric', 'siofra', 'irithyll', 'anor_londo', 'kiln'];
+  let allFloorBpOk = true;
+  for (let fi = 0; fi < floorBiomes.length; fi++) {
+    game.startRun(floorBiomes[fi], 'vagabond', 5200 + fi);
+    const bp = W.blessingPoint;
+    if (!bp || !W.shopRoom || bp.room !== W.shopRoom ||
+        bp.x !== W.shopRoom.cx || bp.y !== W.shopRoom.cy ||
+        W.circleHitsWall(bp.x, bp.y, bp.r)) {
+      allFloorBpOk = false;
+    }
+  }
+  assert(allFloorBpOk, '第 1~5 层商店房中央均存在合法 S.World.blessingPoint 且不碰撞墙体');
+
+  game.startRun('lothric', 'vagabond', 5210);
+  clearKeys();
+  putPlayerIn(W.shopRoom, 0, 0);
+  game.player.x = W.blessingPoint.x + 20;
+  game.player.y = W.blessingPoint.y;
+  assert(game.nearestBlessingPoint() === W.blessingPoint, '靠近商店赐福点时 nearestBlessingPoint() 命中');
+  game.interact();
+  assert(game.blessingOpen === true, '靠近赐福点调用 interact() 打开升级界面');
+  let blessingDrawOk = true;
+  try {
+    game.draw();
+  } catch (e) {
+    blessingDrawOk = false;
+  }
+  assert(blessingDrawOk, 'blessingOpen 开启时 HUD.drawBlessingPanel 正常渲染无异常');
+
+  const freezeGameTime = game.time;
+  const freezeRunTime = game.run.time;
+  const freezePx = game.player.x;
+  const freezeEnemy = game.enemies[0];
+  const freezeEx = freezeEnemy.x;
+  const freezeEt = freezeEnemy.t;
+  S.Input.keys['KeyD'] = true;
+  frame(20);
+  clearKeys();
+  assert(game.time === freezeGameTime && game.run.time === freezeRunTime &&
+    game.player.x === freezePx && freezeEnemy.x === freezeEx && freezeEnemy.t === freezeEt,
+    'blessingOpen 开启期间游戏计时（game.time / run.time）、玩家行动与敌人 AI 完全冻结');
+  S.Input.pressed['Escape'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.blessingOpen === false, '按 Esc 关闭升级界面');
+  frame(6);
+  assert(game.time > freezeGameTime && game.run.time > freezeRunTime,
+    '关闭升级界面后局内计时正常恢复推进');
+
+  /* 7. 消耗品全流程 */
+  console.log('【v0.5.0-7. 消耗品全流程（0数量/use_item减速互斥/读条结算/受击打断/切换/maxSlots/跨层/序列化）】');
+  let ev7UseCount = 0;
+  S.Events.on('consumableUse', () => { ev7UseCount++; }, 'global');
+
+  game.startRun('lothric', 'vagabond', 5301);
+  clearKeys();
+  putPlayerIn(W.startRoom, 0, 0);
+  /* 7a: 数量为 0 不能使用 */
+  S.Input.pressed['KeyR'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.player.state !== 'use_item' &&
+    game.player.startUseConsumable('blood_vial') === false &&
+    game.run.useConsumable('blood_vial') === false &&
+    ev7UseCount === 0,
+    '持有数量为 0 时按 KeyR / startUseConsumable / useConsumable 均无法使用');
+
+  /* 7b: use_item 期间减速、禁止攻击/翻滚/格挡，等到 useTime 结束才消耗并生效 */
+  game.run.addItem('blood_vial');
+  game.run.addItem('blood_vial');
+  const pUse = game.player;
+  pUse.hp = 50;
+  pUse.st = pUse.stMax;
+  S.Input.pressed['KeyR'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(pUse.state === 'use_item' && pUse.useItem && pUse.useItem.id === 'blood_vial',
+    '按下 KeyR 进入 use_item 状态');
+  assert(game.run.itemCount('blood_vial') === 2 && pUse.hp === 50 && ev7UseCount === 0,
+    '进入 use_item 瞬间尚未扣除数量、未回血、未触发 consumableUse');
+
+  const bloodDef = S.Content.get('blood_vial');
+  const expectedUseSpeed = pUse.speed * bloodDef.moveMul;
+  let stayedInUseItem = true;
+  let blockedAttackRollGuard = true;
+  frame(12, (i) => {
+    S.Input.keys['KeyD'] = true;
+    S.Input.keys['ShiftLeft'] = true;
+    if (i === 2) S.Input.mouse.leftHit = true;
+    if (i === 4) S.Input.pressed['Space'] = true;
+    if (i === 6) S.Input.mouse.rightHit = true;
+    if (pUse.state !== 'use_item') stayedInUseItem = false;
+    if (pUse.blocking) blockedAttackRollGuard = false;
+  });
+  clearKeys();
+  assert(stayedInUseItem && blockedAttackRollGuard && pUse.state === 'use_item',
+    'useTime(0.35s) 未结束前持续处于 use_item 且禁止攻击/翻滚/举盾格挡');
+  assert(Math.abs(pUse.vx - expectedUseSpeed) < 5,
+    'use_item 期间移动速度按 moveMul(' + bloodDef.moveMul + ') 减速（vx=' + pUse.vx.toFixed(1) + ', 期望=' + expectedUseSpeed.toFixed(1) + '）');
+  assert(game.run.itemCount('blood_vial') === 2 && pUse.hp === 50 && ev7UseCount === 0,
+    '读条未结束前不提前扣除消耗品或回血');
+
+  frame(12, () => { pUse.invuln = 1; }); // 累计 > 0.35s
+  assert(pUse.state === 'idle' && pUse.useItem === null, 'useTime 结束后退出 use_item 状态');
+  assert(game.run.itemCount('blood_vial') === 1 && pUse.hp > 50 && ev7UseCount === 1,
+    'useTime 结束才真正消耗 1 个血瓶、回血生效并触发 consumableUse');
+
+  /* 7c: 受击打断时不消耗也不生效不发事件 */
+  pUse.hp = 80;
+  pUse.invuln = 0;
+  S.Input.pressed['KeyR'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  frame(5);
+  assert(pUse.state === 'use_item' && game.run.itemCount('blood_vial') === 1,
+    '第二次饮用进入 use_item');
+  pUse.takeDamage(15, pUse.x + 30, pUse.y, {});
+  assert(pUse.useItem === null && pUse.state === 'hurt', '受击（interruptible: true）打断 use_item');
+  frame(30);
+  assert(game.run.itemCount('blood_vial') === 1 && pUse.hp < 80 && ev7UseCount === 1,
+    '受击打断后既不消耗血瓶也不回血也不触发 consumableUse');
+
+  /* 7d: maxSlots=4 上限、KeyF 与 wheelDelta 切换 */
+  S.Content.register({
+    id: 'test_cons_slot3',
+    kind: 'consumable',
+    name: { zh: '测试槽位三' },
+    desc: { zh: '测试消耗品 3' },
+    tags: ['debug'],
+    pools: [],
+    onUse: () => true
+  });
+  S.Content.register({
+    id: 'test_cons_slot4',
+    kind: 'consumable',
+    name: { zh: '测试槽位四' },
+    desc: { zh: '测试消耗品 4' },
+    tags: ['debug'],
+    pools: [],
+    onUse: () => true
+  });
+  S.Content.register({
+    id: 'test_cons_slot5',
+    kind: 'consumable',
+    name: { zh: '测试槽位五' },
+    desc: { zh: '测试消耗品 5（应超槽位）' },
+    tags: ['debug'],
+    pools: [],
+    onUse: () => true
+  });
+
+  assert(S.ConsumableConfig.maxSlots === 4, 'S.ConsumableConfig.maxSlots 为 4');
+  assert(game.run.addItem('debug_stamina_tonic') === true &&
+    game.run.addItem('test_debug_tonic') === true &&
+    game.run.addItem('test_cons_slot3') === true,
+    '填满至 4 种消耗品成功');
+  assert(game.run.getConsumableSlots().length === 4 &&
+    game.run.addItem('test_cons_slot5') === false &&
+    game.run.getConsumableSlots().length === 4,
+    '超过 maxSlots=4 时第 5 种消耗品无法入栏');
+
+  assert(game.run.getSelectedConsumable().id === 'blood_vial', '初始选中第 1 槽 blood_vial');
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.getSelectedConsumable().id === 'debug_stamina_tonic', '按 KeyF 切换至下一槽位');
+
+  S.Input.wheelDelta = 120;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.getSelectedConsumable().id === 'test_debug_tonic' && S.Input.wheelDelta === 0,
+    'S.Input.wheelDelta > 0 向后切换栏位并在帧末归零');
+
+  S.Input.wheelDelta = -120;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.getSelectedConsumable().id === 'debug_stamina_tonic',
+    'S.Input.wheelDelta < 0 向前切换栏位');
+
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.consumableIndex === 3 && game.run.getSelectedConsumable().id === 'test_cons_slot3',
+    'KeyF 连续切换至第 4 槽（index=3）');
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.consumableIndex === 0 && game.run.getSelectedConsumable().id === 'blood_vial',
+    'KeyF 切换至末尾后循环回到 index=0');
+
+  /* 7e: 跨层保留 & 7f: 序列化往返 */
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame(); // index=2 ('test_debug_tonic')
+  const orderBeforeFloor = game.run.consumableOrder.slice();
+  const idxBeforeFloor = game.run.consumableIndex;
+  const countsBeforeFloor = JSON.stringify(game.run.consumables);
+  killCurrentBoss();
+  game.descend('siofra');
+  assert(JSON.stringify(game.run.consumableOrder) === JSON.stringify(orderBeforeFloor) &&
+    game.run.consumableIndex === idxBeforeFloor &&
+    JSON.stringify(game.run.consumables) === countsBeforeFloor,
+    '消耗品槽位、选中索引与数量跨层完整保留');
+
+  const serRun7 = game.run.serialize();
+  S.Events.clearRun();
+  const deserRun7 = S.Run.deserialize(serRun7);
+  assert(JSON.stringify(deserRun7.consumableOrder) === JSON.stringify(orderBeforeFloor) &&
+    deserRun7.consumableIndex === idxBeforeFloor &&
+    JSON.stringify(deserRun7.consumables) === countsBeforeFloor &&
+    deserRun7.getSelectedConsumable().id === 'test_debug_tonic',
+    'S.Run.serialize / deserialize 往返一致（含 consumableOrder 与 consumableIndex）');
+  S.Events.offByTag('global');
+
+  /* 7g: 回归（Probe 2.5b）—— Debug 关闭当帧同帧输入不透传且保持冻结 */
+  game.startRun('lothric', 'vagabond', 5302);
+  clearKeys();
+  putPlayerIn(W.startRoom, 0, 0);
+  game.run.addItem('blood_vial');
+  game.run.addItem('debug_stamina_tonic');
+  const pDbg = game.player;
+  pDbg.hp = 50;
+
+  /* 场景 A：S.Debug.setOpen(true) 后同帧按 Escape 关闭并注入 wheelDelta / KeyR / KeyF */
+  S.Debug.setOpen(true);
+  const dbgTimeA = game.time;
+  const dbgRunTimeA = game.run.time;
+  const dbgIdxA = game.run.consumableIndex;
+  S.Input.pressed['Escape'] = true;
+  S.Input.wheelDelta = 120;
+  S.Input.pressed['KeyR'] = true;
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  game.draw();
+  S.Input.endFrame();
+  assert(S.Debug.open === false &&
+    game.time === dbgTimeA && game.run.time === dbgRunTimeA &&
+    game.run.consumableIndex === dbgIdxA &&
+    pDbg.state !== 'use_item' && pDbg.state === 'idle' &&
+    game.run.itemCount('blood_vial') === 1 && pDbg.hp === 50,
+    'Debug 按 Esc 关闭当帧冻结计时且不透传 wheelDelta / KeyR / KeyF');
+
+  /* 下一帧清输入后恢复正常计时与操作 */
+  frame(2);
+  assert(game.time > dbgTimeA && game.run.time > dbgRunTimeA,
+    'Debug 按 Esc 关闭后下一帧正常恢复计时');
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(game.run.consumableIndex === 1, 'Debug 关闭后下一帧 KeyF 切换栏位恢复正常');
+
+  /* 场景 B：模拟捕获阶段直接调用 setOpen(false) 关闭后同帧注入 wheelDelta / KeyR / KeyF */
+  S.Debug.setOpen(true);
+  const dbgTimeB = game.time;
+  const dbgRunTimeB = game.run.time;
+  const dbgIdxB = game.run.consumableIndex;
+  S.Debug.setOpen(false);
+  S.Input.wheelDelta = 120;
+  S.Input.pressed['KeyR'] = true;
+  S.Input.pressed['KeyF'] = true;
+  game.update(1 / 60);
+  game.draw();
+  S.Input.endFrame();
+  assert(S.Debug.open === false &&
+    game.time === dbgTimeB && game.run.time === dbgRunTimeB &&
+    game.run.consumableIndex === dbgIdxB &&
+    pDbg.state !== 'use_item' && pDbg.state === 'idle',
+    'Debug 捕获阶段 setOpen(false) 关闭当帧同样冻结计时且不透传 wheelDelta / KeyR / KeyF');
+
+  /* 下一帧清输入后恢复正常计时与使用物品 */
+  frame(2);
+  assert(game.time > dbgTimeB && game.run.time > dbgRunTimeB,
+    'Debug setOpen(false) 关闭后下一帧正常恢复计时');
+  S.Input.pressed['KeyR'] = true;
+  game.update(1 / 60);
+  S.Input.endFrame();
+  assert(pDbg.state === 'use_item', 'Debug 关闭后下一帧 KeyR 使用消耗品恢复正常');
+
+  /* 8. 血瓶比例回复与 debug_stamina_tonic 池隔离 */
+  console.log('【v0.5.0-8. 采血瓶按最大生命比例回复与 debug_stamina_tonic 隔离】');
+  const bvDef = S.Content.get('blood_vial');
+  const tonicDef = S.Content.get('debug_stamina_tonic');
+  assert(bvDef && bvDef.kind === 'consumable' && bvDef.pools.indexOf('shop') >= 0 &&
+    S.Pools.getPool('shop', { includeSeen: true }).some(e => e.id === 'blood_vial'),
+    'blood_vial 已注册并加入 shop 道具池');
+  assert(tonicDef && tonicDef.tags.indexOf('debug') >= 0 && tonicDef.pools.length === 0 &&
+    S.Pools.NAMES.every(pn => S.Pools.getPool(pn, { includeSeen: true, includeLocked: true }).every(e => e.id !== 'debug_stamina_tonic')),
+    'debug_stamina_tonic 带有 debug 标签且不进入任何正式道具池');
+
+  game.startRun('lothric', 'vagabond', 5401);
+  clearKeys();
+  const pBv = game.player;
+  game.run.addItem('blood_vial');
+  game.run.addItem('blood_vial');
+  game.run.addItem('blood_vial');
+  const ratio = S.ConsumableConfig.bloodVial.healRatio;
+  const expectedHeal1 = Math.max(1, Math.round(pBv.hpMax * ratio));
+  pBv.hp = 10;
+  game.run.useConsumable('blood_vial', { run: game.run, game, player: pBv });
+  assert(pBv.hp === 10 + expectedHeal1,
+    '采血瓶按 hpMax * healRatio(' + ratio + ') 回复（10 -> ' + pBv.hp + ', +' + expectedHeal1 + '）');
+
+  /* 提升最大生命后验证回复量随 hpMax 同步按比例放大 */
+  game.run.addItem('test_hp_relic');
+  const expectedHeal2 = Math.max(1, Math.round(pBv.hpMax * ratio));
+  pBv.hp = 10;
+  game.run.useConsumable('blood_vial', { run: game.run, game, player: pBv });
+  assert(expectedHeal2 > expectedHeal1 && pBv.hp === 10 + expectedHeal2,
+    '最大生命提高后采血瓶回复量同步按新 hpMax 比例增加（+' + expectedHeal2 + '）');
+
+  /* 不超过 hpMax 上限 */
+  pBv.hp = pBv.hpMax - 5;
+  game.run.useConsumable('blood_vial', { run: game.run, game, player: pBv });
+  assert(pBv.hp === pBv.hpMax, '采血瓶回复不超过 hpMax 上限');
+
+  /* 调试精力露回满精力 */
+  game.run.addItem('debug_stamina_tonic');
+  pBv.st = 12;
+  game.run.useConsumable('debug_stamina_tonic', { run: game.run, game, player: pBv });
+  assert(pBv.st === pBv.stMax, 'debug_stamina_tonic 使用后立即回满精力');
+
+  /* 9. S.Difficulty 默认为 1 与非 1 倍率不污染全局 */
+  console.log('【v0.5.0-9. S.Difficulty 默认零回归与非 1 倍率不污染 S.ENEMY_STATS】');
+  const enemyStatsSnap = JSON.stringify(S.ENEMY_STATS);
+  let diffDefaultOk = true;
+  for (let fl = 1; fl <= 5; fl++) {
+    if (S.Difficulty.enemyHpMul(fl) !== 1 || S.Difficulty.enemyDmgMul(fl) !== 1 ||
+        S.Difficulty.enemyPoiseMul(fl) !== 1 || S.Difficulty.soulsMul(fl) !== 1) {
+      diffDefaultOk = false;
+    }
+  }
+  assert(diffDefaultOk, 'S.Difficulty 第 1~5 层全部倍率默认返回 1');
+
+  game.startRun('irithyll', 'vagabond', 5501); // floor = 3
+  let defaultEnemyParity = true;
+  for (const et of ['hollow', 'archer', 'elite']) {
+    const baseSt = S.ENEMY_STATS[et];
+    const en = new S.Enemy({ type: et, x: W.startRoom.cx, y: W.startRoom.cy, room: W.startRoom, floor: 3 });
+    if (en.hpMax !== baseSt.maxHp || en.dmg !== baseSt.attackPower ||
+        en.stats.attackPower !== baseSt.attackPower || en.poiseMax !== baseSt.poise ||
+        en.souls !== baseSt.souls) {
+      defaultEnemyParity = false;
+    }
+  }
+  const defBoss3 = new S.Boss(W.bossSpawn.x, W.bossSpawn.y, 3);
+  const baseBossSt = S.ENEMY_STATS.boss;
+  const defaultBossParity = defBoss3.hpMax === baseBossSt.maxHp &&
+    defBoss3.dmg === baseBossSt.attackPower &&
+    defBoss3.stats.attackPower === baseBossSt.attackPower &&
+    defBoss3.poiseMax === baseBossSt.poise &&
+    defBoss3.souls === baseBossSt.souls;
+  assert(defaultEnemyParity && defaultBossParity,
+    'S.Difficulty 默认为 1 时第 3 层普通敌人与 Boss 数值与 v0.4.0 完全一致');
+
+  const soulsBeforeDefaultKill = game.souls;
+  const testHollow = new S.Enemy({ type: 'hollow', x: W.startRoom.cx, y: W.startRoom.cy, room: W.startRoom, floor: 3 });
+  game.onEnemyKilled(testHollow);
+  const afterEnemyKillSouls = game.souls - soulsBeforeDefaultKill;
+  game.onBossKilled(defBoss3);
+  const afterBossKillSouls = game.souls - soulsBeforeDefaultKill - afterEnemyKillSouls;
+  assert(afterEnemyKillSouls === S.ENEMY_STATS.hollow.souls &&
+    afterBossKillSouls === S.ENEMY_STATS.boss.souls,
+    'S.Difficulty 默认为 1 时普通敌人与 Boss 击杀掉魂与 v0.4.0 完全一致');
+
+  const origDiffCfg = Object.assign({}, S.Difficulty.CONFIG);
+  try {
+    S.Difficulty.CONFIG.hpMulPerFloor = 0.5;
+    S.Difficulty.CONFIG.dmgMulPerFloor = 0.25;
+    S.Difficulty.CONFIG.poiseMulPerFloor = 0.2;
+    S.Difficulty.CONFIG.soulsMulPerFloor = 0.5;
+
+    const scaledElite = new S.Enemy({ type: 'elite', x: W.startRoom.cx, y: W.startRoom.cy, room: W.startRoom, floor: 3 });
+    const scaledBoss = new S.Boss(W.bossSpawn.x, W.bossSpawn.y, 3);
+    assert(scaledElite.hpMax === Math.round(S.ENEMY_STATS.elite.maxHp * 2.0) &&
+      scaledElite.dmg === Math.round(S.ENEMY_STATS.elite.attackPower * 1.5) &&
+      scaledElite.stats.attackPower === scaledElite.dmg &&
+      scaledElite.poiseMax === Math.round(S.ENEMY_STATS.elite.poise * 1.4),
+      '非 1 倍率时第 3 层普通敌人 HP/伤害/attackPower/韧性按倍率准确缩放');
+    assert(scaledBoss.hpMax === Math.round(S.ENEMY_STATS.boss.maxHp * 2.0) &&
+      scaledBoss.dmg === Math.round(S.ENEMY_STATS.boss.attackPower * 1.5) &&
+      scaledBoss.stats.attackPower === scaledBoss.dmg &&
+      scaledBoss.poiseMax === Math.round(S.ENEMY_STATS.boss.poise * 1.4),
+      '非 1 倍率时第 3 层 Boss HP/伤害/attackPower/韧性按倍率准确缩放');
+
+    const soulsBeforeScaled = game.souls;
+    game.onEnemyKilled(scaledElite);
+    const scaledEnemyDrop = game.souls - soulsBeforeScaled;
+    game.onBossKilled(scaledBoss);
+    const scaledBossDrop = game.souls - soulsBeforeScaled - scaledEnemyDrop;
+    assert(scaledEnemyDrop === Math.round(S.ENEMY_STATS.elite.souls * 2.0) &&
+      scaledBossDrop === Math.round(S.ENEMY_STATS.boss.souls * 2.0),
+      '非 1 倍率时击杀掉魂按 soulsMul(floor) 准确缩放');
+  } finally {
+    Object.assign(S.Difficulty.CONFIG, origDiffCfg);
+  }
+  assert(JSON.stringify(S.ENEMY_STATS) === enemyStatsSnap,
+    '非 1 倍率缩放后未污染全局 S.ENEMY_STATS');
+
+  /* 10. 不升级、无消耗品时 4 出身全 20 项衍生数值零回归 */
+  console.log('【v0.5.0-10. 不升级、无消耗品时 4 出身全部 20 项衍生数值与 v0.4.0 完全一致】');
+  let v050ParityOk = true;
+  for (const cid of S.CLASSES.ORDER) {
+    const truth = V033_TRUTH[cid];
+    game.startRun('lothric', cid, 5601);
+    const pv = S.Blessing.previewStats(game.run, null);
+    for (const k of Object.keys(truth)) {
+      if (game.player.stats[k] !== truth[k] || pv.stats[k] !== truth[k]) {
+        v050ParityOk = false;
+      }
+    }
+    if (game.run.level !== 1 || game.run.getConsumableSlots().length !== 0) {
+      v050ParityOk = false;
+    }
+  }
+  assert(v050ParityOk, 'v0.5.0 不升级、无消耗品时 4 个出身（vagabond / hero / warrior / bandit）全部 20 项衍生数值与 v0.4.0 真值完全一致');
 
   /* 清理测试尾部监听器，保持运行环境干净 */
   S.Events.clearRun();

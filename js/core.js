@@ -4,9 +4,9 @@
  * ===================================================================== */
 var S = (window.S = window.S || {});
 
-S.VERSION = '0.4.0';
-S.VERSION_DATE = '2026-12-30';
-S.VERSION_TAG = 'Relic Framework';
+S.VERSION = '0.5.0';
+S.VERSION_DATE = '2027-01-01';
+S.VERSION_TAG = 'Blessing & Flask';
 S.versionLabel = function () { return 'v' + S.VERSION; };
 
 S.SERIF = '"Palatino Linotype", "Baskerville Old Face", "Book Antiqua", "Garamond", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "Songti SC", "FangSong", "STSong", serif';
@@ -571,6 +571,7 @@ S.Input = {
   keys: Object.create(null),
   pressed: Object.create(null),
   mouse: { x: S.W / 2, y: S.H / 2, left: false, right: false, leftHit: false, rightHit: false },
+  wheelDelta: 0,
   anyPressed: false,
   canvas: null,
 
@@ -604,20 +605,27 @@ S.Input = {
       self.mouse.right = false;
     });
 
-    canvas.addEventListener('mousemove', function (e) { self.trackMouse(e); });
-    canvas.addEventListener('mousedown', function (e) {
-      S.Audio.init();
-      self.trackMouse(e);
-      if (e.button === 0) { self.mouse.left = true; self.mouse.leftHit = true; }
-      if (e.button === 2) { self.mouse.right = true; self.mouse.rightHit = true; }
-      self.anyPressed = true;
-      e.preventDefault();
-    });
+    if (typeof canvas.addEventListener === 'function') {
+      canvas.addEventListener('mousemove', function (e) { self.trackMouse(e); });
+      canvas.addEventListener('mousedown', function (e) {
+        S.Audio.init();
+        self.trackMouse(e);
+        if (e.button === 0) { self.mouse.left = true; self.mouse.leftHit = true; }
+        if (e.button === 2) { self.mouse.right = true; self.mouse.rightHit = true; }
+        self.anyPressed = true;
+        e.preventDefault();
+      });
+      canvas.addEventListener('wheel', function (e) {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        var dy = e ? (Number(e.deltaY) || 0) : 0;
+        self.wheelDelta += dy;
+      }, { passive: false });
+      canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    }
     window.addEventListener('mouseup', function (e) {
       if (e.button === 0) self.mouse.left = false;
       if (e.button === 2) self.mouse.right = false;
     });
-    canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   },
 
   trackMouse: function (e) {
@@ -651,6 +659,7 @@ S.Input = {
   endFrame: function () {
     this.pressed = Object.create(null);
     this.anyPressed = false;
+    this.wheelDelta = 0;
     this.mouse.leftHit = false;
     this.mouse.rightHit = false;
   }

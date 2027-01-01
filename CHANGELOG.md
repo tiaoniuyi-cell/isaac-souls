@@ -20,9 +20,45 @@
 ## [未发布]
 
 ### 计划中
-- 基于 v0.4.0 道具/武器/法术框架填充正式被动遗物、主武器、主动法术与消耗品内容
-- 商店消费系统与升级加点机（为「余魂」提供购买消耗品、道具与属性加点出口）
-- 激活「感应」异常状态效果（流血 / 剧毒 / 冻伤）与跨层难度缩放、分区域敌人变体
+- 基于 v0.4.0 / v0.5.0 底层框架填充正式被动遗物、主武器、主动法术与消耗品内容
+- 商店货架购买系统（为「余魂」提供购买消耗品与商店道具出口，复用 `run.spendSouls`）
+- 敲定 `TODO.md` 占位数值：赐福价格曲线、跨层难度缩放系数、消耗品参数与异常状态效果（流血 / 剧毒 / 冻伤）
+
+---
+
+## [v0.5.0] - 2027-01-01
+
+### 新增与功能实现
+- **11 模块严格单向依赖架构与契约文档（`docs/ARCHITECTURE_v0.5.md`、`js/blessing.js`）**：
+  - 新增 `js/blessing.js`（挂载 `S.Blessing` 与 `S.Difficulty`），将加载序列升级为 11 模块：`core.js → content.js → effects.js → blessing.js → biomes.js → world.js → renderer.js → entities.js → hud.js → game.js → debug.js`（同步更新 `index.html`、`_test/shot.html`、`_test/diag.html` 与 `_test/smoke.cjs`）。
+- **赐福升级系统与商店赐福点（`js/blessing.js`、`js/world.js`、`js/renderer.js`、`js/hud.js`、`js/game.js`）**：
+  - 实现 `S.Blessing` 集中配置（`CONFIG`: `attrCap=99`, `baseCost=120`, `linearCost=30`, `quadCost=10`）、严格递增价格公式 `cost(level)`、`totalCost`、`canLevelUp`、`levelUp`、`applyBatch` 与只读 `previewStats`。
+  - 每层商店房中央生成 `S.World.blessingPoint`，由 `S.Renderer.drawBlessingPoint` 绘制艾尔登法环风格金色光柱与地面同心光环（附暖金动态点光源），靠近显示 `[E] 赐福` 提示，门外提示牌保持不变。
+  - 实现 `S.HUD.drawBlessingPanel`「先预分配、实时预览全部 20 项衍生数值对比（变化项高亮）、再确认生效 / 取消放弃」界面，开启 `blessingOpen` 时冻结战斗、AI 与计时；角色状态面板（`C` / `Tab`）同步显示 `等级：Lv.X`。
+- **花魂统一入口、HP/精力按比例缩放与新增事件（`js/effects.js`、`js/entities.js`）**：
+  - `S.Run` 新增 `spendSouls(amount, reason)` 统一花魂入口及 `addSouls(amount, source)`，供赐福与后续商店货架复用。
+  - `S.Player.prototype.recalcStats()` 正式将 `maxHp` / `maxStamina` 变动规则从「等额增减」切换为「按比例缩放」（`Math.round(old / oldMax * newMax)`，存活至少保留 1，死亡不复活）。
+  - 事件总线新增 3 个核心事件：`17. levelUp`、`18. soulsSpend`、`19. consumableUse`（总计 19 个核心事件 + `beforePlayerHurt` 前置拦截钩子）。
+- **跨层难度缩放钩子 `S.Difficulty`（`js/blessing.js`、`js/entities.js`、`js/game.js`）**：
+  - 提供 `enemyHpMul(floor)`、`enemyDmgMul(floor)`、`enemyPoiseMul(floor)`、`soulsMul(floor)` 并接入 `S.Enemy`、`S.Boss` 构造及 `onEnemyKilled` / `onBossKilled` 掉魂结算；当前增量系数全部默认 `0`（倍率全返回 `1`），保持数值零回归。
+- **消耗品栏、通用使用状态机与血瓶占位（`js/core.js`、`js/content.js`、`js/effects.js`、`js/entities.js`、`js/hud.js`、`js/game.js`）**：
+  - 集中配置 `S.ConsumableConfig`（`maxSlots=4`、`KeyR` 使用、`KeyF` / 鼠标滚轮切换、默认 `useTime=0.35` / `moveMul=0.5` / `interruptible=true`）；`S.Input` 新增 `wheelDelta` 监听。
+  - `S.Run` 新增 `consumableOrder` / `consumableIndex` 槽位管理与 `getConsumableSlots`、`getSelectedConsumable`、`cycleConsumable`，支持跨层保留与 `serialize` / `deserialize` 往返一致。
+  - `S.Player` 新增 `use_item` 状态机：使用期间不可攻击/翻滚/格挡/处决并按 `moveMul` 减速，读条结束才扣除消耗并生效，受击打断（`interruptible: true`）时不消耗也不生效。
+  - 注册血瓶 `blood_vial`（`pools: ['shop']`，回复 40% 最大生命、`maxStack=20`、`useTime=0.35`、`moveMul=0.5`、`price=60`）与调试精力露 `debug_stamina_tonic`（`tags: ['debug'], pools: []`）。
+  - `S.HUD.drawConsumableBar` 在左下角渲染魂系快捷消耗品栏（图标占位、数量、名称、按键提示、读条进度与 4 槽位指示，无消耗品时显示「空」）。
+- **调试菜单扩展（`js/debug.js`）**：
+  - 新增 `S.Debug.levelUp(attrKey, free)` 与 `S.Debug.resetLevel()` 接口及「赐福调试行」快捷按钮（支持任选属性免魂升级与一键重置至 Lv.1）。
+
+### 修复
+- **3 处 UI 排版重叠修复（`js/debug.js`、`js/hud.js`）**：
+  1. 修复调试菜单标题「调试作弊菜单 · DEBUG」与「种子 #xx」重叠（种子文本与快捷按钮右移）。
+  2. 修复调试菜单右下角「第 X / Y 页」与关闭提示文字重叠（同步调整 `mods_prev` / `mods_next` 点击热区与页码横坐标，操作回执迁至赐福调试行右侧）。
+  3. 修复进宝箱房等区域时顶部目标提示与大号房间标题（如「骑士宝库」）垂直挤叠问题（`S.HUD.drawHUD` 消息渲染改用动态垂直游标累加间距）。
+
+### 测试与文档
+- 新增 `_test/soul_audit.cjs` 无头魂收入调研脚本，实测第 1~5 层（含分支与秘境）平均魂收入并输出 `Lv1~Lv30` 升级价格表。
+- 更新 `js/core.js` 版本号为 `0.5.0`（`2027-01-01` · `Blessing & Flask`）；新建 `docs/ARCHITECTURE_v0.5.md`，更新 `CHANGELOG.md`、`HANDOVER.md`、`README.md` 与 `TODO.md`（勾掉 `maxHp` 规则已定项并登记全部 7 类占位项）。
 
 ---
 

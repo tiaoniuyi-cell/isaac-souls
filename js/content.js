@@ -4,6 +4,27 @@
  * ===================================================================== */
 var S = (window.S = window.S || {});
 
+/* 占位，待负责人调整：消耗品栏与使用流程统一配置 */
+S.ConsumableConfig = {
+  maxSlots: 4,                /* 占位，待负责人调整：消耗品栏最多同时持有的种类数 */
+  keys: {
+    use: 'KeyR',              /* 占位，待负责人调整：使用当前选中消耗品 */
+    cycle: 'KeyF',            /* 占位，待负责人调整：切换消耗品 */
+    wheel: true               /* 占位，待负责人调整：是否启用鼠标滚轮切换 */
+  },
+  defaultUseTime: 0.35,       /* 占位，待负责人调整：默认使用时长（秒） */
+  defaultMoveMul: 0.5,        /* 占位，待负责人调整：默认使用期间移速倍率 */
+  defaultInterruptible: true, /* 占位，待负责人调整：受击是否打断使用 */
+  bloodVial: {
+    healRatio: 0.40,          /* 占位，待负责人调整：采血瓶回复最大生命比例 */
+    maxStack: 20,             /* 占位，待负责人调整：采血瓶最大持有数 */
+    useTime: 0.35,            /* 占位，待负责人调整：采血瓶使用时长（秒） */
+    moveMul: 0.5,             /* 占位，待负责人调整：采血瓶使用期间移速倍率 */
+    interruptible: true,      /* 占位，待负责人调整：采血瓶受击是否打断 */
+    price: 60                 /* 占位，待负责人调整：采血瓶商店魂价 */
+  }
+};
+
 (function () {
   'use strict';
 
@@ -129,6 +150,9 @@ var S = (window.S = window.S || {});
     } else if (entry.kind === 'consumable') {
       copy.price = entry.price;
       copy.maxStack = entry.maxStack;
+      copy.useTime = entry.useTime;
+      copy.moveMul = entry.moveMul;
+      copy.interruptible = entry.interruptible;
       copy.onUse = entry.onUse;
     } else {
       copy.stats = isPlainObject(entry.stats) ? JSON.parse(JSON.stringify(entry.stats)) : {};
@@ -248,8 +272,27 @@ var S = (window.S = window.S || {});
         if (typeof cMaxStack !== 'number' || !isFinite(cMaxStack) || cMaxStack < 1) {
           throw new Error('内容注册失败 [' + id + ']：consumable.maxStack 必须 >= 1');
         }
+        var cCfg = S.ConsumableConfig || {};
+        var useTime = def.useTime === undefined
+          ? (typeof cCfg.defaultUseTime === 'number' ? cCfg.defaultUseTime : 0.35)
+          : def.useTime;
+        if (typeof useTime !== 'number' || !isFinite(useTime) || useTime < 0) {
+          throw new Error('内容注册失败 [' + id + ']：consumable.useTime 必须为 >= 0 的有限数字');
+        }
+        var moveMul = def.moveMul === undefined
+          ? (typeof cCfg.defaultMoveMul === 'number' ? cCfg.defaultMoveMul : 0.5)
+          : def.moveMul;
+        if (typeof moveMul !== 'number' || !isFinite(moveMul) || moveMul < 0) {
+          throw new Error('内容注册失败 [' + id + ']：consumable.moveMul 必须为 >= 0 的有限数字');
+        }
+        var interruptible = def.interruptible === undefined
+          ? (cCfg.defaultInterruptible !== undefined ? !!cCfg.defaultInterruptible : true)
+          : !!def.interruptible;
         entry.price = Math.floor(price);
         entry.maxStack = Math.floor(cMaxStack);
+        entry.useTime = useTime;
+        entry.moveMul = moveMul;
+        entry.interruptible = interruptible;
         entry.onUse = def.onUse;
       } else {
         /* boss / enemy 占位空格式，供后续扩展 */
@@ -482,6 +525,84 @@ var S = (window.S = window.S || {});
       if (S.Audio && S.Audio.heal) S.Audio.heal();
       if (g && g.addFloater) {
         g.addFloater(p.x, p.y - 30, '余烬复苏 +' + healAmt, 'rgba(255,190,110,0.95)');
+      }
+      return true;
+    }
+  });
+
+  /* 4. 采血瓶（v0.5.0 占位消耗品条目，进入商店池） */
+  var bvCfg = S.ConsumableConfig.bloodVial;
+  S.Content.register({
+    id: 'blood_vial',
+    kind: 'consumable',
+    name: { zh: '采血瓶', en: 'BLOOD VIAL' },
+    desc: { zh: '封存圣血的小瓶，饮下后按最大生命比例回复生命（使用期间减速，受击可打断）。' },
+    tags: ['consumable', 'heal'],
+    pools: ['shop'],
+    weight: 1,
+    icon: 'blood_vial',
+    price: bvCfg.price,
+    maxStack: bvCfg.maxStack,
+    useTime: bvCfg.useTime,
+    moveMul: bvCfg.moveMul,
+    interruptible: bvCfg.interruptible,
+    onUse: function (ctx) {
+      ctx = ctx || {};
+      var g = ctx.game || S.Game;
+      var p = ctx.player || (g && g.player);
+      if (!p || p.dead) return false;
+
+      var cfg = (S.ConsumableConfig && S.ConsumableConfig.bloodVial) || bvCfg;
+      var heal = Math.max(1, Math.round(p.hpMax * cfg.healRatio));
+      var before = p.hp;
+      p.hp = Math.min(p.hpMax, p.hp + heal);
+      var gained = Math.max(0, p.hp - before);
+
+      if (S.Audio && S.Audio.heal) S.Audio.heal();
+      if (S.fx) {
+        S.fx.ring(p.x, p.y, 12, 180, 0.38, 'rgba(220,76,72,0.88)', 2.5);
+        S.fx.burst(p.x, p.y, 18, 'rgba(235,96,86,0.92)', 220, 2.0, 0.55);
+      }
+      if (g && g.addFloater) {
+        g.addFloater(
+          p.x, p.y - 30,
+          gained > 0 ? ('采血瓶 +' + gained) : '采血瓶（生命已满）',
+          'rgba(244,128,120,0.96)'
+        );
+      }
+      return true;
+    }
+  });
+
+  /* 5. 调试用消耗品：回满精力（不进任何正式池） */
+  S.Content.register({
+    id: 'debug_stamina_tonic',
+    kind: 'consumable',
+    name: { zh: '调试精力露', en: 'DEBUG TONIC' },
+    desc: { zh: '调试用消耗品：饮下后立即回满精力。' },
+    tags: ['debug'],
+    pools: [],
+    weight: 0,
+    icon: 'stamina_tonic',
+    price: 0,
+    maxStack: 10,
+    useTime: 0.25,
+    moveMul: 0.6,
+    interruptible: true,
+    onUse: function (ctx) {
+      ctx = ctx || {};
+      var g = ctx.game || S.Game;
+      var p = ctx.player || (g && g.player);
+      if (!p || p.dead) return false;
+
+      p.st = p.stMax;
+      if (S.Audio && S.Audio.heal) S.Audio.heal();
+      if (S.fx) {
+        S.fx.ring(p.x, p.y, 12, 170, 0.36, 'rgba(110,210,136,0.88)', 2.5);
+        S.fx.burst(p.x, p.y, 16, 'rgba(136,226,158,0.92)', 200, 1.9, 0.5);
+      }
+      if (g && g.addFloater) {
+        g.addFloater(p.x, p.y - 30, '精力回满', 'rgba(136,226,158,0.96)');
       }
       return true;
     }

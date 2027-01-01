@@ -40,11 +40,20 @@ var S = (window.S = window.S || {});
   };
 
   var KIND_TABS = ['all', 'passive', 'active', 'weapon', 'consumable'];
+  var ATTR_ORDER = ['vigor', 'endurance', 'strength', 'dexterity', 'arcane'];
+  var ATTR_NAMES = {
+    vigor: '生命 VIG',
+    endurance: '耐力 END',
+    strength: '力量 STR',
+    dexterity: '灵巧 DEX',
+    arcane: '感应 ARC'
+  };
 
   var uiState = {
     kindFilter: 'all',
     contentPage: 0,
     modsPage: 0,
+    blessingAttrIdx: 0,
     lastMsg: '',
     buttons: [],
     toggledInKeydown: false
@@ -98,7 +107,7 @@ var S = (window.S = window.S || {});
       { label: '重随种子', val: null },
       { label: '输入种子', val: 'prompt' }
     ];
-    var sx = px + 340;
+    var sx = px + 444;
     for (var si = 0; si < seedBtns.length; si++) {
       (function (sb, idx) {
         var bw = sb.val === 'prompt' || sb.val === null ? 84 : 62;
@@ -164,9 +173,59 @@ var S = (window.S = window.S || {});
       })(quick[qi], qi);
     }
 
+    /* 赐福调试行（by = py + 96, h = 28） */
+    var by = py + 96;
+    var curAttr = ATTR_ORDER[uiState.blessingAttrIdx % ATTR_ORDER.length];
+    btns.push({
+      id: 'blessing_attr',
+      x: px + 24,
+      y: by,
+      w: 136,
+      h: 28,
+      label: '属性：' + (ATTR_NAMES[curAttr] || curAttr),
+      action: function () {
+        uiState.blessingAttrIdx = (uiState.blessingAttrIdx + 1) % ATTR_ORDER.length;
+        var nextAttr = ATTR_ORDER[uiState.blessingAttrIdx];
+        uiState.lastMsg = '已选择赐福属性：' + (ATTR_NAMES[nextAttr] || nextAttr);
+      }
+    });
+    btns.push({
+      id: 'blessing_up',
+      x: px + 168,
+      y: by,
+      w: 84,
+      h: 28,
+      label: '升一级',
+      action: function () {
+        var k = ATTR_ORDER[uiState.blessingAttrIdx % ATTR_ORDER.length];
+        var res = S.Debug.levelUp(k, true);
+        if (res && res.ok) {
+          uiState.lastMsg = '免魂升级 ' + (ATTR_NAMES[k] || k) + ' ' + res.from + '→' + res.to + '（Lv.' + res.level + '）';
+        } else {
+          uiState.lastMsg = '升级失败（属性已达上限或无有效局）';
+        }
+      }
+    });
+    btns.push({
+      id: 'blessing_reset',
+      x: px + 260,
+      y: by,
+      w: 92,
+      h: 28,
+      label: '重置等级',
+      action: function () {
+        var res = S.Debug.resetLevel();
+        if (res && res.ok) {
+          uiState.lastMsg = '已重置为出身初始属性（Lv.1）';
+        } else {
+          uiState.lastMsg = '重置等级失败';
+        }
+      }
+    });
+
     /* 左侧内容筛选标签 */
     var lx = px + 24;
-    var tabY = py + 132;
+    var tabY = py + 162;
     for (var ti = 0; ti < KIND_TABS.length; ti++) {
       (function (k, idx) {
         btns.push({
@@ -216,7 +275,7 @@ var S = (window.S = window.S || {});
       id: 'mods_prev',
       x: rx,
       y: pageY,
-      w: 84,
+      w: 68,
       h: 28,
       label: '上一页',
       action: function () {
@@ -225,9 +284,9 @@ var S = (window.S = window.S || {});
     });
     btns.push({
       id: 'mods_next',
-      x: rx + 94,
+      x: rx + 76,
       y: pageY,
-      w: 84,
+      w: 68,
       h: 28,
       label: '下一页',
       action: function () {
@@ -245,6 +304,7 @@ var S = (window.S = window.S || {});
 
   S.Debug = {
     open: false,
+    _justClosedFrame: false,
 
     toggle: function () {
       return this.setOpen(!this.open);
@@ -252,13 +312,31 @@ var S = (window.S = window.S || {});
 
     setOpen: function (v) {
       var next = !!v;
+      var wasOpen = !!this.open;
       var g = getGame();
       if (next && g && !g.player && !g.run && !isInGameState(g)) {
         return false;
       }
       this.open = next;
+      if (next) {
+        this._justClosedFrame = false;
+      } else if (wasOpen) {
+        this._justClosedFrame = true;
+      }
+      if (S.Input) {
+        S.Input.wheelDelta = 0;
+        clearInputKey('Escape');
+        clearInputKey('Backquote');
+        if (!next) {
+          clearInputKey('KeyR');
+          clearInputKey('KeyF');
+          if (S.Input.mouse) {
+            S.Input.mouse.leftHit = false;
+            S.Input.mouse.rightHit = false;
+          }
+        }
+      }
       if (g && g.clearHitstopBuf) g.clearHitstopBuf();
-      clearInputKey('Escape');
       if (S.Audio && S.Audio.ui) S.Audio.ui();
       return this.open;
     },
@@ -475,6 +553,69 @@ var S = (window.S = window.S || {});
       return S.Content.list(kind);
     },
 
+    levelUp: function (attrKey, free) {
+      if (attrKey === undefined || attrKey === null || attrKey === '') attrKey = 'vigor';
+      var isFree = (free === undefined) ? true : !!free;
+      var g = getGame();
+      var run = g && g.run;
+      if (!run || !run.baseAttrs) return false;
+
+      if (!isFree) {
+        if (S.Blessing && typeof S.Blessing.levelUp === 'function') {
+          return S.Blessing.levelUp(run, attrKey);
+        }
+        return false;
+      }
+
+      var order = (S.ATTRIBUTES && Array.isArray(S.ATTRIBUTES.ORDER)) ? S.ATTRIBUTES.ORDER : ATTR_ORDER;
+      if (typeof attrKey !== 'string' || order.indexOf(attrKey) < 0) return false;
+
+      var cap = (S.Blessing && S.Blessing.CONFIG && typeof S.Blessing.CONFIG.attrCap === 'number')
+        ? S.Blessing.CONFIG.attrCap
+        : 99;
+      var rawVal = Number(run.baseAttrs[attrKey]);
+      var from = isFinite(rawVal) ? Math.max(1, Math.round(rawVal)) : 10;
+      if (from >= cap) return false;
+
+      var to = from + 1;
+      run.baseAttrs[attrKey] = to;
+      var curLv = (typeof run.level === 'number' && isFinite(run.level)) ? Math.max(1, Math.floor(run.level)) : 1;
+      run.level = curLv + 1;
+
+      if (g.player) {
+        g.player.attrs = S.Stats ? S.Stats.sanitizeAttrs(run.baseAttrs) : Object.assign({}, run.baseAttrs);
+        if (typeof g.player.recalcStats === 'function') g.player.recalcStats();
+      }
+      if (S.Events) {
+        S.Events.emit('levelUp', {
+          run: run,
+          attr: attrKey,
+          from: from,
+          to: to,
+          level: run.level,
+          cost: 0
+        });
+      }
+      return { ok: true, attr: attrKey, from: from, to: to, level: run.level, cost: 0 };
+    },
+
+    resetLevel: function () {
+      var g = getGame();
+      var run = g && g.run;
+      if (!run || !run.baseAttrs) return false;
+
+      var cls = (S.CLASSES && S.CLASSES.get) ? S.CLASSES.get(run.classId || g.selectedClassId) : null;
+      var base = cls && cls.attrs ? cls.attrs : { vigor: 10, endurance: 10, strength: 10, dexterity: 10, arcane: 10 };
+      run.baseAttrs = S.Stats ? S.Stats.sanitizeAttrs(base) : Object.assign({}, base);
+      run.level = 1;
+
+      if (g.player) {
+        g.player.attrs = S.Stats ? S.Stats.sanitizeAttrs(run.baseAttrs) : Object.assign({}, run.baseAttrs);
+        if (typeof g.player.recalcStats === 'function') g.player.recalcStats();
+      }
+      return { ok: true, level: run.level, baseAttrs: Object.assign({}, run.baseAttrs) };
+    },
+
     update: function (dt, game) {
       if (!this.open) return;
       var inp = S.Input;
@@ -503,12 +644,12 @@ var S = (window.S = window.S || {});
 
       /* 左侧内容条目 [获得]/[移除] 按钮点击判定 */
       var entries = getFilteredContent();
-      var pageSize = 7;
+      var pageSize = 6;
       var totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
       if (uiState.contentPage >= totalPages) uiState.contentPage = totalPages - 1;
       var startIdx = uiState.contentPage * pageSize;
       var lx = PANEL.x + 24;
-      var listY = PANEL.y + 168;
+      var listY = PANEL.y + 196;
       var rowH = 58;
 
       for (i = 0; i < pageSize && startIdx + i < entries.length; i++) {
@@ -533,7 +674,7 @@ var S = (window.S = window.S || {});
 
       /* 校验右侧修正页码上限 */
       var modList = this.mods();
-      var modPageSize = 10;
+      var modPageSize = 9;
       var modTotalPages = Math.max(1, Math.ceil(modList.length / modPageSize));
       if (uiState.modsPage >= modTotalPages) uiState.modsPage = modTotalPages - 1;
 
@@ -573,22 +714,25 @@ var S = (window.S = window.S || {});
       ctx.textAlign = 'left';
       ctx.font = '600 22px ' + (S.SERIF || 'serif');
       ctx.fillStyle = '#ead8b4';
-      ctx.fillText('调试作弊菜单 · DEBUG', px + 24, py + 35);
+      var titleText = '调试作弊菜单 · DEBUG';
+      ctx.fillText(titleText, px + 24, py + 35);
+      var titleW = ctx.measureText(titleText).width;
 
       var curSeed = game ? (game.seed >>> 0) : 0;
       ctx.font = '14px ' + (S.UI_FONT || 'serif');
       ctx.fillStyle = '#d4be8e';
-      ctx.fillText('种子 #' + curSeed, px + 236, py + 34);
+      var seedX = Math.max(px + 290, px + 24 + Math.ceil(titleW) + 18);
+      ctx.fillText('种子 #' + curSeed, seedX, py + 34);
 
       /* 绘制按钮 */
       var btns = buildButtons();
       var entries = getFilteredContent();
-      var pageSize = 7;
+      var pageSize = 6;
       var totalPages = Math.max(1, Math.ceil(entries.length / pageSize));
       if (uiState.contentPage >= totalPages) uiState.contentPage = totalPages - 1;
 
       var modList = this.mods();
-      var modPageSize = 10;
+      var modPageSize = 9;
       var modTotalPages = Math.max(1, Math.ceil(modList.length / modPageSize));
       if (uiState.modsPage >= modTotalPages) uiState.modsPage = modTotalPages - 1;
 
@@ -614,12 +758,21 @@ var S = (window.S = window.S || {});
         ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 5);
       }
 
+      /* 赐福调试行右侧：当前等级与操作回执 */
+      var run = game && game.run ? game.run : null;
+      var curLv = (run && run.level) ? run.level : 1;
+      ctx.textAlign = 'left';
+      ctx.font = '13px ' + (S.UI_FONT || 'serif');
+      ctx.fillStyle = uiState.lastMsg ? '#f4d694' : 'rgba(196,182,154,0.82)';
+      var statusHint = '当前 Lv.' + curLv + (uiState.lastMsg ? (' · ' + uiState.lastMsg) : ' · 点击「升一级」免魂升级，或「重置等级」还原出身点数');
+      ctx.fillText(statusHint, px + 368, py + 115);
+
       /* 顶部分隔线 */
       ctx.strokeStyle = 'rgba(206,184,136,0.22)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(px + 20, py + 102);
-      ctx.lineTo(px + pw - 20, py + 102);
+      ctx.moveTo(px + 20, py + 132);
+      ctx.lineTo(px + pw - 20, py + 132);
       ctx.stroke();
 
       /* 左栏：已注册内容列表 */
@@ -627,12 +780,11 @@ var S = (window.S = window.S || {});
       ctx.textAlign = 'left';
       ctx.font = '600 15px ' + (S.SERIF || 'serif');
       ctx.fillStyle = '#dfca9f';
-      ctx.fillText('已注册内容（' + entries.length + ' 项）', lx, py + 122);
+      ctx.fillText('已注册内容（' + entries.length + ' 项）', lx, py + 150);
 
-      var listY = py + 168;
+      var listY = py + 196;
       var rowH = 58;
       var startIdx = uiState.contentPage * pageSize;
-      var run = game && game.run ? game.run : null;
 
       for (i = 0; i < pageSize && startIdx + i < entries.length; i++) {
         var item = entries[startIdx + i];
@@ -688,7 +840,7 @@ var S = (window.S = window.S || {});
       var divX = px + 606;
       ctx.strokeStyle = 'rgba(206,184,136,0.22)';
       ctx.beginPath();
-      ctx.moveTo(divX, py + 112);
+      ctx.moveTo(divX, py + 142);
       ctx.lineTo(divX, py + ph - 20);
       ctx.stroke();
 
@@ -696,10 +848,10 @@ var S = (window.S = window.S || {});
       var rx = px + 624;
       ctx.font = '600 15px ' + (S.SERIF || 'serif');
       ctx.fillStyle = '#dfca9f';
-      ctx.fillText('数值修正与来源明细（S.Mods.explain）', rx, py + 122);
+      ctx.fillText('数值修正与来源明细（S.Mods.explain）', rx, py + 150);
 
       var mStart = uiState.modsPage * modPageSize;
-      var modY = py + 146;
+      var modY = py + 174;
       var modRowH = 42;
       for (i = 0; i < modPageSize && mStart + i < modList.length; i++) {
         var m = modList[mStart + i];
@@ -739,13 +891,13 @@ var S = (window.S = window.S || {});
       ctx.textAlign = 'left';
       ctx.font = '13px ' + (S.UI_FONT || 'serif');
       ctx.fillStyle = 'rgba(196,182,154,0.8)';
-      ctx.fillText('第 ' + (uiState.modsPage + 1) + ' / ' + modTotalPages + ' 页', rx + 192, py + ph - 29);
+      ctx.fillText('第 ' + (uiState.modsPage + 1) + ' / ' + modTotalPages + ' 页', rx + 154, py + ph - 29);
 
-      /* 底部提示与回执 */
+      /* 底部右侧精简关闭提示 */
       ctx.textAlign = 'right';
       ctx.font = '13px ' + (S.UI_FONT || 'serif');
-      ctx.fillStyle = uiState.lastMsg ? '#f4d694' : 'rgba(176,164,142,0.68)';
-      ctx.fillText(uiState.lastMsg || '按 ` 或 Esc 关闭调试面板（打开时冻结战斗与计时）', px + pw - 24, py + ph - 29);
+      ctx.fillStyle = 'rgba(176,164,142,0.68)';
+      ctx.fillText('按 ` / Esc 关闭（冻结战斗与计时）', px + pw - 24, py + ph - 29);
 
       ctx.restore();
       ctx.textAlign = 'left';

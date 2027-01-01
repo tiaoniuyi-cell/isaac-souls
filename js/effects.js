@@ -65,9 +65,22 @@
  *     触发时机：S.Run.prototype.useActive 主动道具满充能施放成功、充能清零后触发。
  *     载荷：{ run, player, id, def, result }
  *
- *  16. soulsGain
- *     触发时机：S.Game.addSouls 增加余魂时触发（杀敌、杀 Boss、弹反、灵魂台座、调试加魂等）。
+ * 16. soulsGain
+ *     触发时机：S.Game.addSouls / S.Run.addSouls 增加余魂时触发（杀敌、杀 Boss、弹反、灵魂台座、调试加魂等）。
  *     载荷：{ run, amount, total, source }
+ *
+ * 17. levelUp
+ *     触发时机：S.Blessing.levelUp / applyBatch 每升 1 级触发。
+ *     载荷：{ run, attr, from, to, level, cost }
+ *
+ * 18. soulsSpend
+ *     触发时机：S.Run.prototype.spendSouls 成功扣除余魂后触发。
+ *     载荷：{ run, amount, total, reason }
+ *
+ * 19. consumableUse
+ *     触发时机：S.Run.prototype.useConsumable 消耗品生效并扣除库存后触发。
+ *     载荷：{ run, player, id, def, remaining }
+ *
  *
  *  [前置受击拦截钩子] beforePlayerHurt
  *     触发时机：S.Player.takeDamage 判定死亡与无敌帧之后、弹反与格挡之前触发。
@@ -500,10 +513,53 @@ var S = (window.S = window.S || {});
       this.weapons = Array.isArray(opts.weapons) ? opts.weapons.slice() : [];
       this.equippedWeapon = (typeof opts.equippedWeapon === 'string' && opts.equippedWeapon) ? opts.equippedWeapon : null;
       this.consumables = cloneConsumablesMap(opts.consumables);
+      this.consumableOrder = [];
+      this.consumableIndex = 0;
+      this._initConsumableSlots(opts);
       this.seenItems = Array.isArray(opts.seenItems) ? opts.seenItems.slice() : [];
       this.flags = clonePlainData(opts.flags);
 
       this.bindHooks();
+    }
+
+    _getMaxConsumableSlots() {
+      return (S.ConsumableConfig && typeof S.ConsumableConfig.maxSlots === 'number' &&
+        isFinite(S.ConsumableConfig.maxSlots) && S.ConsumableConfig.maxSlots >= 1)
+        ? Math.floor(S.ConsumableConfig.maxSlots)
+        : 4;
+    }
+
+    _initConsumableSlots(opts) {
+      var maxSlots = this._getMaxConsumableSlots();
+      var order = [];
+      var seen = Object.create(null);
+      var i, id;
+      if (opts && Array.isArray(opts.consumableOrder)) {
+        for (i = 0; i < opts.consumableOrder.length; i++) {
+          id = opts.consumableOrder[i];
+          if (typeof id === 'string' && id && !seen[id] && this.consumables[id] > 0) {
+            if (order.length < maxSlots) {
+              seen[id] = 1;
+              order.push(id);
+            }
+          }
+        }
+      }
+      for (id in this.consumables) {
+        if (!Object.prototype.hasOwnProperty.call(this.consumables, id)) continue;
+        if (!(this.consumables[id] > 0) || seen[id]) continue;
+        if (order.length < maxSlots) {
+          seen[id] = 1;
+          order.push(id);
+        } else {
+          delete this.consumables[id];
+        }
+      }
+      this.consumableOrder = order;
+      var rawIdx = (opts && opts.consumableIndex !== undefined && isFinite(Number(opts.consumableIndex)))
+        ? Math.floor(Number(opts.consumableIndex))
+        : 0;
+      this.consumableIndex = order.length > 0 ? S.clamp(rawIdx, 0, order.length - 1) : 0;
     }
 
     _syncPlayerStats() {
@@ -594,8 +650,15 @@ var S = (window.S = window.S || {});
       } else if (def.kind === 'consumable') {
         var cur = this.consumables[id] || 0;
         var maxC = def.maxStack || 3;
+        if (cur <= 0 && this.consumableOrder.length >= this._getMaxConsumableSlots()) {
+          return false;
+        }
         if (cur >= maxC) return false;
         this.consumables[id] = cur + 1;
+        if (cur <= 0) {
+          this.consumableOrder.push(id);
+          if (this.consumableOrder.length === 1) this.consumableIndex = 0;
+        }
         newCount = this.consumables[id];
       } else {
         return false;
@@ -655,7 +718,14 @@ var S = (window.S = window.S || {});
       if (!removed && this.consumables[id] > 0) {
         this.consumables[id] -= 1;
         remaining = Math.max(0, this.consumables[id]);
-        if (this.consumables[id] <= 0) delete this.consumables[id];
+        if (this.consumables[id] <= 0) {
+          delete this.consumables[id];
+          var oIdx = this.consumableOrder.indexOf(id);
+          if (oIdx >= 0) this.consumableOrder.splice(oIdx, 1);
+          this.consumableIndex = this.consumableOrder.length > 0
+            ? S.clamp(this.consumableIndex, 0, this.consumableOrder.length - 1)
+            : 0;
+        }
         removed = true;
       }
 
@@ -731,6 +801,52 @@ var S = (window.S = window.S || {});
       return true;
     }
 
+    getConsumableSlots() {
+      var out = [];
+      for (var i = 0; i < this.consumableOrder.length; i++) {
+        var id = this.consumableOrder[i];
+        var cnt = this.consumables[id] || 0;
+        if (cnt <= 0) continue;
+        out.push({
+          id: id,
+          count: cnt,
+          def: S.Content ? S.Content.get(id) : null
+        });
+      }
+      return out;
+    }
+
+    getSelectedConsumable() {
+      if (!this.consumableOrder.length) return null;
+      var idx = S.clamp(this.consumableIndex || 0, 0, this.consumableOrder.length - 1);
+      this.consumableIndex = idx;
+      var id = this.consumableOrder[idx];
+      var cnt = this.consumables[id] || 0;
+      if (cnt <= 0) return null;
+      return {
+        id: id,
+        count: cnt,
+        def: S.Content ? S.Content.get(id) : null,
+        index: idx
+      };
+    }
+
+    cycleConsumable(dir) {
+      var len = this.consumableOrder.length;
+      if (len === 0) {
+        this.consumableIndex = 0;
+        return null;
+      }
+      if (len === 1) {
+        this.consumableIndex = 0;
+        return this.getSelectedConsumable();
+      }
+      var step = (dir === undefined || dir >= 0) ? 1 : -1;
+      var cur = S.clamp(this.consumableIndex || 0, 0, len - 1);
+      this.consumableIndex = ((cur + step) % len + len) % len;
+      return this.getSelectedConsumable();
+    }
+
     useConsumable(id, ctx) {
       if (!(this.consumables[id] > 0) || !S.Content) return false;
       var def = S.Content.get(id);
@@ -753,6 +869,45 @@ var S = (window.S = window.S || {});
       if (result === false) return false;
 
       this.removeItem(id);
+      if (S.Events) {
+        S.Events.emit('consumableUse', {
+          run: this,
+          player: useCtx.player || null,
+          id: id,
+          def: def,
+          remaining: this.consumables[id] || 0
+        });
+      }
+      return true;
+    }
+
+    addSouls(amount, source) {
+      var amt = Number(amount) || 0;
+      if (!isFinite(amt) || amt <= 0) return this.souls;
+      this.souls += amt;
+      if (S.Events) {
+        S.Events.emit('soulsGain', {
+          run: this,
+          amount: amt,
+          total: this.souls,
+          source: source || 'unknown'
+        });
+      }
+      return this.souls;
+    }
+
+    spendSouls(amount, reason) {
+      var amt = Math.round(Number(amount));
+      if (!isFinite(amt) || amt <= 0 || this.souls < amt) return false;
+      this.souls -= amt;
+      if (S.Events) {
+        S.Events.emit('soulsSpend', {
+          run: this,
+          amount: amt,
+          total: this.souls,
+          reason: reason || 'unknown'
+        });
+      }
       return true;
     }
 
@@ -779,6 +934,8 @@ var S = (window.S = window.S || {});
         weapons: this.weapons,
         equippedWeapon: this.equippedWeapon,
         consumables: this.consumables,
+        consumableOrder: this.consumableOrder,
+        consumableIndex: this.consumableIndex,
         seenItems: this.seenItems,
         flags: this.flags
       });
