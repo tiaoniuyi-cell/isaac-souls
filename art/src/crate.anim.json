@@ -1,0 +1,19 @@
+{
+  "id": "crate",
+  "type": "prop",
+  "frameWidth": 20,
+  "frameHeight": 20,
+  "palette": "art/palette/lothric.json",
+  "slices": {
+    "pivot": {
+      "x": 0,
+      "y": 0,
+      "width": 20,
+      "height": 20,
+      "pivot": { "x": 10, "y": 18 }
+    }
+  },
+  "tags": {
+    "idle": { "loop": true }
+  }
+}

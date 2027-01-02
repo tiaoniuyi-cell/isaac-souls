@@ -59,8 +59,8 @@ global.performance = { now: () => Date.now() };
 
 global.__SOULS_TEST__ = true;
 
-/* ---------------- 载入全部 11 个模块 ---------------- */
-const MODULES = ['core.js', 'content.js', 'effects.js', 'blessing.js', 'biomes.js', 'world.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js', 'debug.js'];
+/* ---------------- 载入全部 13 个模块 ---------------- */
+const MODULES = ['core.js', 'content.js', 'effects.js', 'blessing.js', 'biomes.js', 'world.js', 'assets.js', 'sprites.js', 'renderer.js', 'entities.js', 'hud.js', 'game.js', 'debug.js'];
 for (const f of MODULES) {
   vm.runInThisContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), { filename: f });
 }
@@ -176,12 +176,12 @@ try {
   console.log('【版本号与模块化结构】');
   assert(typeof S.VERSION === 'string' && /^\d+\.\d+\.\d+$/.test(S.VERSION),
     '版本号符合 SemVer 格式（' + S.VERSION + '）');
-  assert(S.VERSION === '0.7.0', '当前发布版本号为 0.7.0（' + S.VERSION + '）');
+  assert(S.VERSION === '0.8.0', '当前发布版本号为 0.8.0（' + S.VERSION + '）');
   assert(typeof S.VERSION_DATE === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(S.VERSION_DATE),
     '版本日期格式正确（' + S.VERSION_DATE + '）');
-  assert(S.VERSION_DATE === '2027-01-01', '版本日期为 2027-01-01（' + S.VERSION_DATE + '）');
-  assert(S.versionLabel() === 'v0.7.0' && S.versionLabel() === 'v' + S.VERSION,
-    '版本显示标签为 v0.7.0（' + S.versionLabel() + '）');
+  assert(S.VERSION_DATE === '2027-01-02', '版本日期为 2027-01-02（' + S.VERSION_DATE + '）');
+  assert(S.versionLabel() === 'v0.8.0' && S.versionLabel() === 'v' + S.VERSION,
+    '版本显示标签为 v0.8.0（' + S.versionLabel() + '）');
   const changelogPath = path.join(ROOT, 'CHANGELOG.md');
   const changelogText = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8') : '';
   assert(changelogText.indexOf('## [v0.7.0]') >= 0 && changelogText.indexOf('## [v' + S.VERSION + ']') >= 0,
@@ -2696,6 +2696,221 @@ try {
   assert(game.portals.length === 2, '双 Boss 结算后正常开启分支传送门');
 
   game.forceBossKind = 'ash';
+
+  /* ==================================================================
+   *  v0.8.0 像素画风与资产管线验证
+   * ================================================================== */
+  console.log('【v0.8.0-1. 无头环境自动降级与资源包挂载】');
+  assert(typeof Image === 'undefined', 'Node 无头环境下 typeof Image === "undefined"');
+  assert(S.ASSETS && S.ASSETS.entries && S.ASSETS.entries.vagabond && S.ASSETS.entries.hollow_soldier &&
+    S.ASSETS.entries.lothric_tiles && S.ASSETS.entries.crate, 'S.ASSETS 正确挂载全部资产包');
+  let preloadSyncOk = false;
+  S.Sprites.preload(function () { preloadSyncOk = true; });
+  assert(preloadSyncOk === true && S.Sprites.isReady() === true && S.Sprites.isHeadless() === true,
+    '无头环境 S.Sprites.preload 同步就绪且无报错');
+  assert(S.Sprites.has('vagabond', 'attack_light_side') && S.Sprites.has('hollow_soldier', 'attack_down') &&
+    S.Sprites.has('lothric_tiles', 'fog_gate') && S.Sprites.has('crate'),
+    'S.Sprites.has 可正确查询角色/敌人/地砖/道具标签');
+  assert(game.renderMode === 'vector' && game.viewportId === '640x360',
+    '无头环境自动降级为 renderMode="vector" 与 viewportId="640x360"');
+  assert(S.Camera.viewW === S.W && S.Camera.viewH === S.H,
+    '无头降级下摄像机逻辑视口保持 1280×720');
+  game.setRenderMode('pixel');
+  assert(game.renderMode === 'vector', '无头环境拒绝切换至 pixel 模式且不报错');
+
+  console.log('【v0.8.0-2. 朝向解析 S.Sprites.resolveFacing】');
+  const facingCases = [
+    { ang: 0, dir: 'side', flipX: false, label: '正右 0' },
+    { ang: Math.PI * 0.25, dir: 'side', flipX: false, label: '右下临界 PI/4' },
+    { ang: -Math.PI * 0.25, dir: 'side', flipX: false, label: '右上临界 -PI/4' },
+    { ang: Math.PI * 0.5, dir: 'down', flipX: false, label: '正下 PI/2' },
+    { ang: Math.PI * 0.3, dir: 'down', flipX: false, label: '偏下 0.3PI' },
+    { ang: -Math.PI * 0.5, dir: 'up', flipX: false, label: '正上 -PI/2' },
+    { ang: -Math.PI * 0.3, dir: 'up', flipX: false, label: '偏上 -0.3PI' },
+    { ang: Math.PI, dir: 'side', flipX: true, label: '正左 PI' },
+    { ang: -Math.PI, dir: 'side', flipX: true, label: '正左 -PI' },
+    { ang: Math.PI * 0.75, dir: 'side', flipX: true, label: '左下临界 3PI/4' },
+    { ang: -Math.PI * 0.75, dir: 'side', flipX: true, label: '左上临界 -3PI/4' },
+    { ang: Math.PI * 2.5, dir: 'down', flipX: false, label: '越界角度归一化 2.5PI -> 下' },
+    { ang: -Math.PI * 3, dir: 'side', flipX: true, label: '越界角度归一化 -3PI -> 左镜像' }
+  ];
+  let facingAllOk = true;
+  for (const fc of facingCases) {
+    const r = S.Sprites.resolveFacing(fc.ang);
+    if (!r || r.dir !== fc.dir || r.flipX !== fc.flipX) {
+      facingAllOk = false;
+      console.error('    facing mismatch:', fc.label, 'got', r);
+    }
+  }
+  assert(facingAllOk, 'resolveFacing 在全部四方向/对角线/临界值与越界角度解析准确（' + facingCases.length + ' 组）');
+
+  console.log('【v0.8.0-3. 动画播放器与玩法阶段/attackSpeed 映射】');
+  const checkAttackPhases = function (spriteId, animName, dir) {
+    const pack = S.Sprites.get(spriteId);
+    const tag = pack && pack.tags && pack.tags[animName + '_' + dir];
+    if (!pack || !tag) return false;
+    const len = (tag.to | 0) - (tag.from | 0) + 1;
+    const sf = tag.strikeFrame;
+    const w0 = S.Sprites.resolveFrame(spriteId, animName, dir, { phase: 'windup', t: 0, dur: 0.2 });
+    const w1 = S.Sprites.resolveFrame(spriteId, animName, dir, { phase: 'windup', t: 0.199, dur: 0.2 });
+    const a0 = S.Sprites.resolveFrame(spriteId, animName, dir, { phase: 'active', t: 0, dur: 0.1 });
+    const a1 = S.Sprites.resolveFrame(spriteId, animName, dir, { phase: 'active', t: 0.09, dur: 0.1 });
+    const r0 = S.Sprites.resolveFrame(spriteId, animName, dir, { phase: 'recover', t: 0, dur: 0.2 });
+    const r1 = S.Sprites.resolveFrame(spriteId, animName, dir, { phase: 'recover', t: 0.2, dur: 0.2 });
+    return w0.frameInTag === 0 &&
+      w1.frameInTag >= 0 && w1.frameInTag <= sf - 1 &&
+      a0.frameInTag === sf && a1.frameInTag === sf &&
+      r0.frameInTag === sf + 1 && r1.frameInTag === len - 1 && r1.finished === true;
+  };
+  assert(checkAttackPhases('vagabond', 'attack_light', 'side') &&
+    checkAttackPhases('vagabond', 'attack_light', 'down') &&
+    checkAttackPhases('vagabond', 'attack_heavy', 'side') &&
+    checkAttackPhases('vagabond', 'attack_heavy', 'up'),
+    '流浪骑士 attack_light / attack_heavy 前摇-判定(strikeFrame)-后摇严格映射');
+  assert(checkAttackPhases('hollow_soldier', 'attack', 'side') &&
+    checkAttackPhases('hollow_soldier', 'attack', 'down') &&
+    checkAttackPhases('hollow_soldier', 'attack', 'up'),
+    '亡者士兵 attack 前摇-判定(strikeFrame)-后摇严格映射');
+
+  /* attackSpeed 1.5x 缩放测试：玩家攻速提高时，总时长按比例缩短而判定段始终锁定 strikeFrame */
+  game.startRun('lothric', 'vagabond', 8001);
+  clearKeys();
+  const ap = game.player;
+  ap.stats.attackSpeed = 1.0;
+  ap.startAttack('heavy', 0);
+  const atk1x = Object.assign({}, ap.attack);
+  ap.state = 'idle'; ap.st = ap.stMax;
+  ap.stats.attackSpeed = 1.5;
+  ap.startAttack('heavy', 0);
+  const atk15x = Object.assign({}, ap.attack);
+  const fScaledWindup = S.Sprites.resolveFrame('vagabond', 'attack_heavy', 'side',
+    { phase: 'windup', t: atk15x.windup * 0.9, dur: atk15x.windup });
+  const fScaledActive = S.Sprites.resolveFrame('vagabond', 'attack_heavy', 'side',
+    { phase: 'active', t: atk15x.active * 0.5, dur: atk15x.active });
+  const fScaledRecover = S.Sprites.resolveFrame('vagabond', 'attack_heavy', 'side',
+    { phase: 'recover', t: atk15x.recover * 0.1, dur: atk15x.recover });
+  const heavySf = S.Sprites.get('vagabond').tags.attack_heavy_side.strikeFrame;
+  assert(atk15x.windup < atk1x.windup && atk15x.active < atk1x.active && atk15x.recover < atk1x.recover,
+    'attackSpeed=1.5 时前摇/判定/后摇时长同步缩短');
+  assert(fScaledWindup.frameInTag < heavySf && fScaledActive.frameInTag === heavySf &&
+    fScaledRecover.frameInTag > heavySf,
+    'attackSpeed=1.5 缩放下 active 仍精准锁定 strikeFrame=' + heavySf);
+
+  /* 自由时间循环播放、单次死亡定格与 strike 帧事件 */
+  const idlePlayer = S.Sprites.createPlayer('vagabond');
+  let idleFirstIdx = null;
+  let idleWrappedOk = false;
+  for (let i = 0; i < 40; i++) {
+    const res = S.Sprites.updateAnim(idlePlayer, 0.05, { action: 'idle', dir: 'down' });
+    if (i === 0) idleFirstIdx = res.frameInTag;
+    if (i > 10 && res.frameInTag === idleFirstIdx && !res.finished) idleWrappedOk = true;
+  }
+  assert(idleWrappedOk, '自由时间循环动画（idle_down）可正常循环回绕且不结束');
+
+  const deathPlayer = S.Sprites.createPlayer('vagabond');
+  let deathRes = null;
+  for (let i = 0; i < 40; i++) {
+    deathRes = S.Sprites.updateAnim(deathPlayer, 0.1, { action: 'death', dir: 'down' });
+  }
+  const deathTag = S.Sprites.get('vagabond').tags.death_down;
+  const deathLen = (deathTag.to | 0) - (deathTag.from | 0) + 1;
+  assert(deathRes && deathRes.finished === true && deathRes.frameInTag === deathLen - 1,
+    '单次动画（death_down）播完后定格在末帧（frameInTag=' + deathRes.frameInTag + '）');
+
+  const evPlayer = S.Sprites.createPlayer('vagabond');
+  const firedList = [];
+  for (let i = 0; i < 20; i++) {
+    S.Sprites.updateAnim(evPlayer, 0.05, {
+      action: 'attack_light',
+      dir: 'side',
+      onEvent: function (evName, frameIdx, frameInTag) {
+        firedList.push({ evName, frameIdx, frameInTag });
+      }
+    });
+  }
+  assert(firedList.length === 1 && firedList[0].evName === 'strike' &&
+    firedList[0].frameInTag === S.Sprites.get('vagabond').tags.attack_light_side.strikeFrame,
+    '单次攻击自由播放经过 strikeFrame 时精确触发一次 strike 事件');
+
+  console.log('【v0.8.0-4. 三档可视区域：摄像机钳制、反投影与瞄准精度】');
+  game.startRun('lothric', 'vagabond', 8002);
+  const bnd = game.bounds();
+  const vpIds = ['512x288', '576x324', '640x360'];
+  let vpAllOk = true;
+  for (const vid of vpIds) {
+    const vp = game.setViewport(vid);
+    if (S.Camera.viewW !== vp.viewW || S.Camera.viewH !== vp.viewH) vpAllOk = false;
+
+    S.Camera.snap(bnd.x0 - 500, bnd.y0 - 500, bnd);
+    const minOk = Math.abs(S.Camera.ox - bnd.x0) < 1e-6 && Math.abs(S.Camera.oy - bnd.y0) < 1e-6;
+    S.Camera.snap(bnd.x1 + 500, bnd.y1 + 500, bnd);
+    const maxOk = Math.abs(S.Camera.ox - (bnd.x1 - vp.viewW)) < 1e-6 &&
+      Math.abs(S.Camera.oy - (bnd.y1 - vp.viewH)) < 1e-6;
+    S.Camera.follow(bnd.x0 - 999, bnd.y1 + 999, 1.0, bnd, 0, 0);
+    S.Camera.update(0);
+    const followOk = S.Camera.ox >= bnd.x0 - 1e-6 && S.Camera.ox <= bnd.x1 - vp.viewW + 1e-6 &&
+      S.Camera.oy >= bnd.y0 - 1e-6 && S.Camera.oy <= bnd.y1 - vp.viewH + 1e-6;
+
+    S.Camera.snap(W.startRoom.cx, W.startRoom.cy, bnd);
+    let rtOk = true;
+    for (const pt of [{ x: 0, y: 0 }, { x: 640, y: 360 }, { x: 1280, y: 720 }, { x: 321, y: 517 }]) {
+      const wPt = S.Camera.screenToWorld(pt.x, pt.y);
+      const sPt = S.Camera.worldToScreen(wPt.x, wPt.y);
+      if (Math.abs(sPt.x - pt.x) > 1e-6 || Math.abs(sPt.y - pt.y) > 1e-6) rtOk = false;
+    }
+
+    const wx = W.startRoom.cx + 123;
+    const wy = W.startRoom.cy - 77;
+    const scrTarget = S.Camera.worldToScreen(wx, wy);
+    S.Input.mouse.x = scrTarget.x;
+    S.Input.mouse.y = scrTarget.y;
+    const expectedAim = Math.atan2(wy - W.startRoom.cy, wx - W.startRoom.cx);
+    const gotAim = S.Input.aimAngle(W.startRoom.cx, W.startRoom.cy);
+    const aimOk = Math.abs(S.angDiff(gotAim, expectedAim)) < 1e-6;
+
+    if (!minOk || !maxOk || !followOk || !rtOk || !aimOk) {
+      vpAllOk = false;
+      console.error('    viewport check failed:', vid, { minOk, maxOk, followOk, rtOk, aimOk });
+    }
+  }
+  game.setViewport('640x360');
+  assert(vpAllOk, '三档可视区域（512×288 / 576×324 / 640×360）边界钳制、双向坐标换算与 aimAngle 均精准');
+
+  console.log('【v0.8.0-5. toggleRenderMode 切换不改变任何玩法状态】');
+  game.startRun('lothric', 'vagabond', 8003);
+  clearKeys();
+  const tp = game.player;
+  putPlayerIn(W.startRoom, 35, -25);
+  tp.hp = 77; tp.st = 63; tp.face = 0.75;
+  game.souls = 321;
+  frame(5);
+  const snapGameplay = function () {
+    return JSON.stringify({
+      px: tp.x, py: tp.y, hp: tp.hp, st: tp.st, face: tp.face, state: tp.state,
+      souls: game.souls, kills: game.kills, time: game.time,
+      room: game.currentRoom ? [game.currentRoom.gx, game.currentRoom.gy] : null,
+      run: game.run ? { level: game.run.level, items: game.run.items, seed: game.run.seed } : null,
+      enemies: game.enemies.map(e => ({ x: e.x, y: e.y, hp: e.hp, state: e.state, dead: e.dead }))
+    });
+  };
+  const stateBeforeToggle = snapGameplay();
+  const hadImage = typeof global.Image !== 'undefined';
+  const origImage = global.Image;
+  try {
+    global.Image = function MockImage() {};
+    const m1 = game.toggleRenderMode();
+    const stateAfterPixel = snapGameplay();
+    const m2 = game.toggleRenderMode();
+    const stateAfterVector = snapGameplay();
+    assert(m1 === 'pixel' && m2 === 'vector',
+      'toggleRenderMode 可在 pixel <-> vector 间正确切换');
+    assert(stateAfterPixel === stateBeforeToggle && stateAfterVector === stateBeforeToggle,
+      '切换渲染模式前后玩家坐标/血量/精力/敌人/房间/run/time 100% 保持不变');
+  } finally {
+    if (hadImage) global.Image = origImage;
+    else delete global.Image;
+    game.setRenderMode('vector');
+  }
 
   /* 清理测试尾部监听器，保持运行环境干净 */
   S.Events.clearRun();

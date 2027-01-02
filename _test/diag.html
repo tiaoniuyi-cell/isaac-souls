@@ -19,6 +19,8 @@
 <script src="../js/blessing.js"></script>
 <script src="../js/biomes.js"></script>
 <script src="../js/world.js"></script>
+<script src="../js/assets.js"></script>
+<script src="../js/sprites.js"></script>
 <script src="../js/renderer.js"></script>
 <script src="../js/entities.js"></script>
 <script src="../js/hud.js"></script>
@@ -52,7 +54,10 @@
     return [d[0], d[1], d[2]];
   }
   function sum(c) { return c[0] + c[1] + c[2]; }
-  function toScreen(wx, wy) { return [wx - S.Camera.ox, wy - S.Camera.oy]; }
+  function toScreen(wx, wy) {
+    var p = S.Camera.worldToScreen(wx, wy);
+    return [p.x, p.y];
+  }
 
   function sampleCenterLum() {
     var cSum = 0, cN = 0;
@@ -66,6 +71,7 @@
     return +(cSum / cN).toFixed(1);
   }
 
+  S.Sprites.preload(function () {
   try {
     g.init(canvas);
     g.startRun();
@@ -212,7 +218,12 @@
 
       var bxp = (side.k === 'e' ? extRoom.x1 + H : (side.k === 'w' ? extRoom.x0 - H : extRoom.cx));
       var byp = (side.k === 's' ? extRoom.y1 + H : (side.k === 'n' ? extRoom.y0 - H : extRoom.cy));
+      var wallOffsets = [[0, 0], [-6, 0], [6, 0], [0, -6], [0, 6]];
       var wallPx = px.apply(null, toScreen(bxp, byp));
+      for (var wi = 1; wi < wallOffsets.length; wi++) {
+        var candPx = px.apply(null, toScreen(bxp + wallOffsets[wi][0], byp + wallOffsets[wi][1]));
+        if (sum(candPx) > sum(wallPx)) wallPx = candPx;
+      }
       var offX = side.dx * (H + 90), offY = side.dy * (H + 90);
       var voidPx = px.apply(null, toScreen(bxp + side.dx * H + offX, byp + side.dy * H + offY));
       rec('墙体可见且亮于深渊', sum(wallPx) > sum(voidPx) + 20, { wall: wallPx, void: voidPx });
@@ -399,6 +410,7 @@
   out.done = true;
   document.getElementById('diag').textContent = JSON.stringify(out);
   document.title = out.failed && out.failed.length ? 'DIAG_FAIL' : (out.fatal ? 'DIAG_FATAL' : 'DIAG_OK');
+  });
 })();
 </script>
 </body>

@@ -145,6 +145,45 @@ var S = (window.S = window.S || {});
       })(seedBtns[si], si);
     }
 
+    /* 渲染模式切换 & 三档视口预设按钮 */
+    var curGame = getGame();
+    var isPixelMode = !curGame || curGame.renderMode === 'pixel';
+    btns.push({
+      id: 'render_mode',
+      x: px + 842,
+      y: py + 14,
+      w: 68,
+      h: 28,
+      label: isPixelMode ? '[F2] 像素' : '[F2] 矢量',
+      isActive: isPixelMode,
+      action: function () {
+        var next = S.Debug.renderMode(isPixelMode ? 'vector' : 'pixel');
+        uiState.lastMsg = '渲染模式已切换为：' + (next === 'pixel' ? '像素' : '矢量');
+      }
+    });
+    var vpPresets = [
+      { id: '512x288', label: '512', x: px + 916 },
+      { id: '576x324', label: '576', x: px + 976 },
+      { id: '640x360', label: '640', x: px + 1036 }
+    ];
+    for (var vi = 0; vi < vpPresets.length; vi++) {
+      (function (vp) {
+        btns.push({
+          id: 'vp_' + vp.label,
+          x: vp.x,
+          y: py + 14,
+          w: 54,
+          h: 28,
+          label: vp.label,
+          isViewport: vp.id,
+          action: function () {
+            var res = S.Debug.viewport(vp.id);
+            uiState.lastMsg = '可视区域已切换为：' + (res ? res.label : vp.id);
+          }
+        });
+      })(vpPresets[vi]);
+    }
+
     /* 快捷作弊按钮行 */
     var quick = [
       { id: 'souls', label: '+1000 魂', fn: function () { var t = S.Debug.souls(1000); uiState.lastMsg = '当前余魂：' + t; } },
@@ -536,6 +575,28 @@ var S = (window.S = window.S || {});
       return g.seed;
     },
 
+    renderMode: function (m) {
+      var g = getGame();
+      if (!g) return 'vector';
+      if (m === 'pixel' || m === 'vector') {
+        if (g.setRenderMode) return g.setRenderMode(m);
+        g.renderMode = m;
+      }
+      return g.renderMode || 'vector';
+    },
+
+    viewport: function (v) {
+      var g = getGame();
+      if (!g) return null;
+      if (typeof v === 'string' && v) {
+        if (v === '512') v = '512x288';
+        else if (v === '576') v = '576x324';
+        else if (v === '640') v = '640x360';
+        if (g.setViewport) return g.setViewport(v);
+      }
+      return g.getViewport ? g.getViewport() : null;
+    },
+
     mods: function (stat) {
       var g = getGame();
       var run = (g && g.run) ? g.run : undefined;
@@ -748,7 +809,9 @@ var S = (window.S = window.S || {});
       for (i = 0; i < btns.length; i++) {
         var b = btns[i];
         var hover = mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h;
-        var activeTab = b.isTab && uiState.kindFilter === b.isTab;
+        var activeTab = (b.isTab && uiState.kindFilter === b.isTab) ||
+          (b.isViewport && game && game.viewportId === b.isViewport) ||
+          !!b.isActive;
         if (S.drawFiligreeFrame) {
           S.drawFiligreeFrame(ctx, b.x, b.y, b.w, b.h, {
             bg: activeTab ? 'rgba(54,42,24,0.94)' : (hover ? 'rgba(40,34,24,0.92)' : 'rgba(16,17,24,0.88)'),

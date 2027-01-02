@@ -1,0 +1,21 @@
+{ "frames": {
+   "vagabond_sword.aseprite": {
+    "frame": { "x": 0, "y": 0, "w": 22, "h": 10 },
+    "rotated": false,
+    "trimmed": false,
+    "spriteSourceSize": { "x": 0, "y": 0, "w": 22, "h": 10 },
+    "sourceSize": { "w": 22, "h": 10 },
+    "duration": 100
+   }
+ },
+ "meta": {
+  "app": "https://www.aseprite.org/",
+  "version": "1.3.18.7-dev",
+  "image": "vagabond_sword.png",
+  "format": "RGBA8888",
+  "size": { "w": 22, "h": 10 },
+  "scale": "1",
+  "frameTags": [
+  ]
+ }
+}

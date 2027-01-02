@@ -1,0 +1,10 @@
+{
+  "id": "vagabond_shield",
+  "type": "weapon",
+  "frameWidth": 14,
+  "frameHeight": 16,
+  "palette": "art/palette/lothric.json",
+  "slices": {
+    "pivot": { "x": 0, "y": 0, "width": 14, "height": 16, "pivot": { "x": 7, "y": 8 } }
+  }
+}

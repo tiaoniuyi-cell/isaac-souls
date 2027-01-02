@@ -1,0 +1,35 @@
+{
+  "id": "lothric_tiles",
+  "type": "tileset",
+  "frameWidth": 20,
+  "frameHeight": 20,
+  "palette": "art/palette/lothric.json",
+  "tiles": {
+    "floor_0": 0,
+    "floor_1": 1,
+    "floor_2": 2,
+    "floor_3": 3,
+    "wall_top": 4,
+    "wall_face": 5,
+    "wall_corner": 6,
+    "pillar_cap": 7,
+    "threshold": 8,
+    "fog_gate": { "from": 9, "to": 12, "frames": [9, 10, 11, 12], "loop": true },
+    "torch": { "from": 13, "to": 16, "frames": [13, 14, 15, 16], "loop": true },
+    "shadow": 17
+  },
+  "tags": {
+    "floor_0": { "loop": false },
+    "floor_1": { "loop": false },
+    "floor_2": { "loop": false },
+    "floor_3": { "loop": false },
+    "wall_top": { "loop": false },
+    "wall_face": { "loop": false },
+    "wall_corner": { "loop": false },
+    "pillar_cap": { "loop": false },
+    "threshold": { "loop": false },
+    "fog_gate": { "loop": true },
+    "torch": { "loop": true },
+    "shadow": { "loop": false }
+  }
+}

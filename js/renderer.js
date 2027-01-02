@@ -10,6 +10,10 @@ S.Renderer = {
   lightScale: 0.25,
   lightSprite: null,
   vignette: null,
+  pixelCanvas: null,
+  pixelCtx: null,
+  sharpCanvas: null,
+  sharpCtx: null,
   glowSprites: Object.create(null),
   torchHaloSprites: Object.create(null),
   roomCache: Object.create(null),
@@ -17,6 +21,43 @@ S.Renderer = {
   cacheScale: 1,
   weather: [],
   stars: null,
+
+  ensureLightCanvas: function (lw, lh) {
+    if (!this.lightCanvas) {
+      this.lightCanvas = document.createElement('canvas');
+      this.lightCtx = this.lightCanvas.getContext('2d');
+    }
+    if (this.lightCanvas.width !== lw || this.lightCanvas.height !== lh) {
+      this.lightCanvas.width = lw;
+      this.lightCanvas.height = lh;
+    }
+  },
+
+  ensurePixelCanvases: function (artW, artH, sharpW, sharpH) {
+    if (!this.pixelCanvas) {
+      this.pixelCanvas = document.createElement('canvas');
+      this.pixelCtx = this.pixelCanvas.getContext('2d');
+    }
+    if (this.pixelCanvas.width !== artW || this.pixelCanvas.height !== artH) {
+      this.pixelCanvas.width = artW;
+      this.pixelCanvas.height = artH;
+    }
+    if (!this.sharpCanvas) {
+      this.sharpCanvas = document.createElement('canvas');
+      this.sharpCtx = this.sharpCanvas.getContext('2d');
+    }
+    if (this.sharpCanvas.width !== sharpW || this.sharpCanvas.height !== sharpH) {
+      this.sharpCanvas.width = sharpW;
+      this.sharpCanvas.height = sharpH;
+    }
+  },
+
+  drawProp: function (ctx, id, wx, wy, frameIdx) {
+    if (S.Sprites && S.Sprites.drawProp) {
+      return S.Sprites.drawProp(ctx, id, wx, wy, frameIdx);
+    }
+    return false;
+  },
 
   setRenderScale: function (scale) {
     var next = S.clamp(scale || 1, 1, 2.5);
@@ -108,21 +149,28 @@ S.Renderer = {
     }
   },
 
-  drawWeather: function (ctx, biome) {
-    var w = biome.palette.weather;
-    if (!w || !this.weather.length) return;
+  drawWeather: function (ctx, biome, w, h) {
+    var wcfg = biome.palette.weather;
+    if (!wcfg || !this.weather.length) return;
+    var cw = w || S.W;
+    var ch = h || S.H;
+    var sx = cw / S.W;
+    var sy = ch / S.H;
     ctx.save();
-    if (w.add) ctx.globalCompositeOperation = 'lighter';
+    if (wcfg.add) ctx.globalCompositeOperation = 'lighter';
     for (var i = 0; i < this.weather.length; i++) {
       var p = this.weather[i];
       var tw = 0.65 + Math.sin(p.phase * 1.6) * 0.35;
       ctx.globalAlpha = p.alpha * tw;
-      ctx.fillStyle = p.alt ? w.color2 : w.color;
+      ctx.fillStyle = p.alt ? wcfg.color2 : wcfg.color;
       ctx.beginPath();
-      if (w.type === 'embers' || w.type === 'eclipse_ash') {
-        ctx.ellipse(p.x, p.y, p.size * 1.1, p.size * 0.65, -0.4, 0, S.TAU);
+      var px = p.x * sx;
+      var py = p.y * sy;
+      var ps = Math.max(0.5, p.size * sx);
+      if (wcfg.type === 'embers' || wcfg.type === 'eclipse_ash') {
+        ctx.ellipse(px, py, ps * 1.1, ps * 0.65, -0.4, 0, S.TAU);
       } else {
-        ctx.arc(p.x, p.y, p.size, 0, S.TAU);
+        ctx.arc(px, py, ps, 0, S.TAU);
       }
       ctx.fill();
     }
@@ -201,39 +249,45 @@ S.Renderer = {
   /* ==================================================================
    *  1. 墙外深渊远景（九大区域各自独特视觉）
    * ================================================================== */
-  drawExteriorBackdrop: function (ctx, biome, time) {
+  drawExteriorBackdrop: function (ctx, biome, time, w, h, ox, oy) {
+    var cw = w || S.W;
+    var ch = h || S.H;
+    var camOx = ox !== undefined ? ox : S.Camera.ox;
+    var camOy = oy !== undefined ? oy : S.Camera.oy;
+    var scX = cw / S.W;
+    var scY = ch / S.H;
     var pal = biome.palette;
-    var bg = ctx.createLinearGradient(0, 0, 0, S.H);
+    var bg = ctx.createLinearGradient(0, 0, 0, ch);
     bg.addColorStop(0, pal.voidBg[0]);
     bg.addColorStop(0.52, pal.voidBg[1]);
     bg.addColorStop(1, pal.voidBg[2]);
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, S.W, S.H);
+    ctx.fillRect(0, 0, cw, ch);
 
-    var px = -((S.Camera.ox * 0.12) % S.W);
-    var py = -((S.Camera.oy * 0.12) % S.H);
+    var px = -((camOx * 0.12 * scX) % cw);
+    var py = -((camOy * 0.12 * scY) % ch);
     var style = pal.voidStyle;
     var i, x, y;
 
     ctx.save();
     if (style === 'cosmos') {
       /* 希芙拉河：地底星云 + 群星 */
-      var neb = ctx.createRadialGradient(S.W * 0.35 + px * 0.15, S.H * 0.3, 40, S.W * 0.5, S.H * 0.45, S.W * 0.7);
+      var neb = ctx.createRadialGradient(cw * 0.35 + px * 0.15, ch * 0.3, 40 * scX, cw * 0.5, ch * 0.45, cw * 0.7);
       neb.addColorStop(0, 'rgba(52,168,196,0.12)');
       neb.addColorStop(0.5, 'rgba(66,54,132,0.08)');
       neb.addColorStop(1, 'rgba(5,9,26,0)');
       ctx.fillStyle = neb;
-      ctx.fillRect(0, 0, S.W, S.H);
+      ctx.fillRect(0, 0, cw, ch);
 
       for (i = 0; i < this.stars.length; i++) {
         var st = this.stars[i];
-        var sx = (st.x + px * 0.4 + S.W * 2) % S.W;
-        var sy = (st.y + py * 0.4 + S.H * 2) % S.H;
+        var sx = (st.x * scX + px * 0.4 + cw * 2) % cw;
+        var sy = (st.y * scY + py * 0.4 + ch * 2) % ch;
         var a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(time * st.speed + st.phase));
         ctx.globalAlpha = a;
         ctx.fillStyle = st.tint;
         ctx.beginPath();
-        ctx.arc(sx, sy, st.r, 0, S.TAU);
+        ctx.arc(sx, sy, Math.max(0.5, st.r * scX), 0, S.TAU);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
@@ -241,153 +295,153 @@ S.Renderer = {
       /* 熔铁城：深渊下方缓慢脉动的岩浆裂隙 */
       var pulse = 0.65 + Math.sin(time * 1.4) * 0.18;
       ctx.strokeStyle = 'rgba(255,104,34,' + (0.20 * pulse) + ')';
-      ctx.lineWidth = 10;
+      ctx.lineWidth = Math.max(1, 10 * scX);
       ctx.lineCap = 'round';
       for (i = -1; i < 6; i++) {
-        var ly = ((i * 155 + py * 0.6 + S.H * 2) % (S.H + 160)) - 80;
+        var ly = ((i * 155 * scY + py * 0.6 + ch * 2) % (ch + 160 * scY)) - 80 * scY;
         ctx.beginPath();
-        ctx.moveTo(-40, ly);
-        ctx.bezierCurveTo(S.W * 0.28, ly + 42, S.W * 0.62, ly - 48, S.W + 40, ly + 16);
+        ctx.moveTo(-40 * scX, ly);
+        ctx.bezierCurveTo(cw * 0.28, ly + 42 * scY, cw * 0.62, ly - 48 * scY, cw + 40 * scX, ly + 16 * scY);
         ctx.stroke();
       }
       ctx.strokeStyle = 'rgba(255,196,98,' + (0.18 * pulse) + ')';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = Math.max(1, 2.5 * scX);
       for (i = -1; i < 6; i++) {
-        var ly2 = ((i * 155 + py * 0.6 + S.H * 2) % (S.H + 160)) - 80;
+        var ly2 = ((i * 155 * scY + py * 0.6 + ch * 2) % (ch + 160 * scY)) - 80 * scY;
         ctx.beginPath();
-        ctx.moveTo(-40, ly2);
-        ctx.bezierCurveTo(S.W * 0.28, ly2 + 42, S.W * 0.62, ly2 - 48, S.W + 40, ly2 + 16);
+        ctx.moveTo(-40 * scX, ly2);
+        ctx.bezierCurveTo(cw * 0.28, ly2 + 42 * scY, cw * 0.62, ly2 - 48 * scY, cw + 40 * scX, ly2 + 16 * scY);
         ctx.stroke();
       }
     } else if (style === 'archtrees') {
       /* 灰烬湖：深青绿古海波纹 + 巨型暗影古树干 */
       ctx.strokeStyle = 'rgba(98,196,192,0.11)';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = Math.max(1, 1.4 * scX);
       for (i = 0; i < 14; i++) {
-        y = ((i * 58 + py * 0.5 + S.H * 2) % (S.H + 60)) - 20;
-        var shift = Math.sin(time * 0.7 + i) * 18;
+        y = ((i * 58 * scY + py * 0.5 + ch * 2) % (ch + 60 * scY)) - 20 * scY;
+        var shift = Math.sin(time * 0.7 + i) * 18 * scX;
         ctx.beginPath();
-        ctx.moveTo(-20, y);
-        ctx.quadraticCurveTo(S.W * 0.5 + shift, y + 8, S.W + 20, y);
+        ctx.moveTo(-20 * scX, y);
+        ctx.quadraticCurveTo(cw * 0.5 + shift, y + 8 * scY, cw + 20 * scX, y);
         ctx.stroke();
       }
       ctx.fillStyle = 'rgba(3,14,17,0.72)';
       for (i = 0; i < 7; i++) {
-        var tx = ((i * 210 + px * 0.5 + S.W * 2) % (S.W + 200)) - 100;
-        var tw = 32 + (i % 3) * 16;
+        var tx = ((i * 210 * scX + px * 0.5 + cw * 2) % (cw + 200 * scX)) - 100 * scX;
+        var tw = (32 + (i % 3) * 16) * scX;
         ctx.beginPath();
         ctx.moveTo(tx - tw * 0.6, 0);
         ctx.lineTo(tx + tw * 0.6, 0);
-        ctx.lineTo(tx + tw, S.H);
-        ctx.lineTo(tx - tw, S.H);
+        ctx.lineTo(tx + tw, ch);
+        ctx.lineTo(tx - tw, ch);
         ctx.closePath();
         ctx.fill();
       }
     } else if (style === 'eclipse') {
       /* 初始火炉：苍穹暗环日蚀（Darksign Eclipse） */
-      var ex = S.W * 0.5 + px * 0.08;
-      var ey = S.H * 0.22;
-      var halo = ctx.createRadialGradient(ex, ey, 42, ex, ey, 220);
+      var ex = cw * 0.5 + px * 0.08;
+      var ey = ch * 0.22;
+      var halo = ctx.createRadialGradient(ex, ey, 42 * scX, ex, ey, 220 * scX);
       halo.addColorStop(0, 'rgba(255,96,34,0.22)');
       halo.addColorStop(0.55, 'rgba(180,44,18,0.09)');
       halo.addColorStop(1, 'rgba(20,6,6,0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(ex, ey, 220, 0, S.TAU);
+      ctx.arc(ex, ey, 220 * scX, 0, S.TAU);
       ctx.fill();
 
       ctx.strokeStyle = 'rgba(255,134,54,0.34)';
-      ctx.lineWidth = 5;
+      ctx.lineWidth = Math.max(1.5, 5 * scX);
       ctx.beginPath();
-      ctx.arc(ex, ey, 56, 0, S.TAU);
+      ctx.arc(ex, ey, 56 * scX, 0, S.TAU);
       ctx.stroke();
       ctx.fillStyle = '#090304';
       ctx.beginPath();
-      ctx.arc(ex, ey, 51, 0, S.TAU);
+      ctx.arc(ex, ey, 51 * scX, 0, S.TAU);
       ctx.fill();
     } else if (style === 'cathedral') {
       /* 亚诺尔隆德：琥珀黄昏天光 + 远景大教堂飞扶壁剪影 */
-      var sun = ctx.createRadialGradient(S.W * 0.5, S.H * 0.16, 20, S.W * 0.5, S.H * 0.28, S.W * 0.65);
+      var sun = ctx.createRadialGradient(cw * 0.5, ch * 0.16, 20 * scX, cw * 0.5, ch * 0.28, cw * 0.65);
       sun.addColorStop(0, 'rgba(235,142,56,0.18)');
       sun.addColorStop(0.6, 'rgba(140,68,26,0.08)');
       sun.addColorStop(1, 'rgba(26,14,7,0)');
       ctx.fillStyle = sun;
-      ctx.fillRect(0, 0, S.W, S.H);
+      ctx.fillRect(0, 0, cw, ch);
 
       ctx.fillStyle = 'rgba(24,12,7,0.48)';
       for (i = 0; i < 10; i++) {
-        x = ((i * 145 + px * 0.35 + S.W * 2) % (S.W + 140)) - 70;
-        var h = 90 + (i % 3) * 42;
+        x = ((i * 145 * scX + px * 0.35 + cw * 2) % (cw + 140 * scX)) - 70 * scX;
+        var h2 = (90 + (i % 3) * 42) * scY;
         ctx.beginPath();
-        ctx.moveTo(x - 16, S.H);
-        ctx.lineTo(x - 12, S.H - h);
-        ctx.lineTo(x, S.H - h - 42);
-        ctx.lineTo(x + 12, S.H - h);
-        ctx.lineTo(x + 16, S.H);
+        ctx.moveTo(x - 16 * scX, ch);
+        ctx.lineTo(x - 12 * scX, ch - h2);
+        ctx.lineTo(x, ch - h2 - 42 * scY);
+        ctx.lineTo(x + 12 * scX, ch - h2);
+        ctx.lineTo(x + 16 * scX, ch);
         ctx.closePath();
         ctx.fill();
       }
     } else if (style === 'spires') {
       /* 伊鲁席尔：月晕与尖锐哥特尖顶剪影 */
-      var moon = ctx.createRadialGradient(S.W * 0.72, S.H * 0.18, 12, S.W * 0.72, S.H * 0.2, 240);
+      var moon = ctx.createRadialGradient(cw * 0.72, ch * 0.18, 12 * scX, cw * 0.72, ch * 0.2, 240 * scX);
       moon.addColorStop(0, 'rgba(176,222,255,0.16)');
       moon.addColorStop(0.55, 'rgba(72,126,196,0.07)');
       moon.addColorStop(1, 'rgba(4,9,23,0)');
       ctx.fillStyle = moon;
-      ctx.fillRect(0, 0, S.W, S.H);
+      ctx.fillRect(0, 0, cw, ch);
 
       ctx.fillStyle = 'rgba(6,12,24,0.58)';
       for (i = 0; i < 12; i++) {
-        x = ((i * 120 + px * 0.4 + S.W * 2) % (S.W + 120)) - 60;
-        var sh = 110 + (i % 4) * 36;
+        x = ((i * 120 * scX + px * 0.4 + cw * 2) % (cw + 120 * scX)) - 60 * scX;
+        var sh = (110 + (i % 4) * 36) * scY;
         ctx.beginPath();
-        ctx.moveTo(x - 14, S.H);
-        ctx.lineTo(x - 5, S.H - sh);
-        ctx.lineTo(x, S.H - sh - 54);
-        ctx.lineTo(x + 5, S.H - sh);
-        ctx.lineTo(x + 14, S.H);
+        ctx.moveTo(x - 14 * scX, ch);
+        ctx.lineTo(x - 5 * scX, ch - sh);
+        ctx.lineTo(x, ch - sh - 54 * scY);
+        ctx.lineTo(x + 5 * scX, ch - sh);
+        ctx.lineTo(x + 14 * scX, ch);
         ctx.closePath();
         ctx.fill();
       }
     } else if (style === 'swamp') {
       /* 病村：阴湿洞窟沼泽薄雾与远景木架 */
-      var m = ctx.createRadialGradient(S.W * 0.5, S.H * 0.85, 40, S.W * 0.5, S.H * 0.85, S.W * 0.65);
+      var m = ctx.createRadialGradient(cw * 0.5, ch * 0.85, 40 * scX, cw * 0.5, ch * 0.85, cw * 0.65);
       m.addColorStop(0, 'rgba(68,142,74,0.14)');
       m.addColorStop(1, 'rgba(5,10,6,0)');
       ctx.fillStyle = m;
-      ctx.fillRect(0, 0, S.W, S.H);
+      ctx.fillRect(0, 0, cw, ch);
     } else if (style === 'towers') {
       /* 洛斯里克：暗灰云雾与远处高墙轮廓 */
       ctx.fillStyle = 'rgba(16,22,36,0.45)';
       for (i = 0; i < 9; i++) {
-        x = ((i * 160 + px * 0.3 + S.W * 2) % (S.W + 160)) - 80;
-        var th = 80 + (i % 3) * 35;
-        ctx.fillRect(x - 18, S.H - th, 36, th);
-        ctx.fillRect(x - 22, S.H - th - 10, 12, 10);
-        ctx.fillRect(x + 10, S.H - th - 10, 12, 10);
+        x = ((i * 160 * scX + px * 0.3 + cw * 2) % (cw + 160 * scX)) - 80 * scX;
+        var th = (80 + (i % 3) * 35) * scY;
+        ctx.fillRect(x - 18 * scX, ch - th, 36 * scX, th);
+        ctx.fillRect(x - 22 * scX, ch - th - 10 * scY, 12 * scX, 10 * scY);
+        ctx.fillRect(x + 10 * scX, ch - th - 10 * scY, 12 * scX, 10 * scY);
       }
     } else if (style === 'graves') {
       /* 无主墓地：无火冷晦雾层与倾斜残破墓碑剪影 */
-      var mist = ctx.createRadialGradient(S.W * 0.5, S.H * 0.25, 20, S.W * 0.5, S.H * 0.4, S.W * 0.65);
+      var mist = ctx.createRadialGradient(cw * 0.5, ch * 0.25, 20 * scX, cw * 0.5, ch * 0.4, cw * 0.65);
       mist.addColorStop(0, 'rgba(92,114,158,0.10)');
       mist.addColorStop(0.6, 'rgba(34,44,68,0.05)');
       mist.addColorStop(1, 'rgba(2,3,6,0)');
       ctx.fillStyle = mist;
-      ctx.fillRect(0, 0, S.W, S.H);
+      ctx.fillRect(0, 0, cw, ch);
 
       ctx.fillStyle = 'rgba(14,18,28,0.72)';
       for (i = 0; i < 11; i++) {
-        x = ((i * 128 + px * 0.38 + S.W * 2) % (S.W + 128)) - 64;
-        var gh = 46 + (i % 4) * 18;
+        x = ((i * 128 * scX + px * 0.38 + cw * 2) % (cw + 128 * scX)) - 64 * scX;
+        var gh = (46 + (i % 4) * 18) * scY;
         var tilt = ((i % 3) - 1) * 0.08;
         ctx.save();
-        ctx.translate(x, S.H);
+        ctx.translate(x, ch);
         ctx.rotate(tilt);
         ctx.beginPath();
-        ctx.moveTo(-10, 0);
-        ctx.lineTo(-9, -gh);
-        ctx.quadraticCurveTo(0, -gh - 12, 9, -gh);
-        ctx.lineTo(10, 0);
+        ctx.moveTo(-10 * scX, 0);
+        ctx.lineTo(-9 * scX, -gh);
+        ctx.quadraticCurveTo(0, -gh - 12 * scY, 9 * scX, -gh);
+        ctx.lineTo(10 * scX, 0);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -399,26 +453,27 @@ S.Renderer = {
   /* ==================================================================
    *  2. 预烘焙单房间地面与静态细节（每房 1 次 drawImage，高质感+高性能）
    * ================================================================== */
-  getRoomCanvas: function (room, biome) {
+  getRoomCanvas: function (room, biome, isPixel) {
     if (this.cacheGenId !== S.World.genId) {
       this.roomCache = Object.create(null);
       this.cacheGenId = S.World.genId;
     }
-    var key = biome.id + ':' + room.gx + ',' + room.gy;
+    var key = (isPixel ? 'px:' : 'vec:') + biome.id + ':' + room.gx + ',' + room.gy;
     if (this.roomCache[key]) return this.roomCache[key];
 
-    var bs = this.cacheScale || 1;
+    var bs = isPixel ? 0.5 : (this.cacheScale || 1);
     var c = document.createElement('canvas');
     c.width = Math.round(room.w * bs);
     c.height = Math.round(room.h * bs);
     var g = c.getContext('2d');
     g.setTransform(bs, 0, 0, bs, 0, 0);
-    this.bakeRoom(g, room, biome);
+    g.imageSmoothingEnabled = !isPixel;
+    this.bakeRoom(g, room, biome, isPixel);
     this.roomCache[key] = c;
     return c;
   },
 
-  bakeRoom: function (ctx, room, biome) {
+  bakeRoom: function (ctx, room, biome, isPixel) {
     var pal = biome.palette;
     var W = room.w, H = room.h;
     var seed = ((room.gx * 92837111) ^ (room.gy * 689287499) ^ (S.World.genId * 1337)) | 0;
@@ -428,8 +483,16 @@ S.Renderer = {
     ctx.fillStyle = 'rgb(' + pal.floorBase[0] + ',' + pal.floorBase[1] + ',' + pal.floorBase[2] + ')';
     ctx.fillRect(0, 0, W, H);
 
-    /* 按地图类型绘制手工纹理砖面 / 木板 / 砂洲 / 铁板 */
-    this.bakeFloorPattern(ctx, room, biome, R);
+    var tileAsset = (isPixel && biome.id === 'lothric' && S.Sprites && S.Sprites.isReady && S.Sprites.isReady())
+      ? S.Sprites.get('lothric_tiles')
+      : null;
+
+    if (tileAsset && tileAsset.img) {
+      this.bakeRoomPixelTiles(ctx, room, biome, tileAsset);
+    } else {
+      /* 按地图类型绘制手工纹理砖面 / 木板 / 砂洲 / 铁板 */
+      this.bakeFloorPattern(ctx, room, biome, R);
+    }
 
     /* 房间装饰（污迹 / 碎石 / 水洼或冰裂 / 血迹 / Boss 阵纹） */
     this.bakeDecor(ctx, room, biome);
@@ -437,13 +500,67 @@ S.Renderer = {
     /* 特殊房间地毯与仪式台 */
     this.bakeSpecialFloor(ctx, room, biome);
 
-    /* 起始房间地板刻字操作说明 */
+    /* 起始房间地板刻字操作说明（像素模式仅烘焙石板底板，文字交由高清覆盖层绘制） */
     if (room.type === 'start') {
-      this.bakeStartGuide(ctx, room, biome);
+      if (isPixel) this.bakeStartGuidePlate(ctx, room, biome);
+      else this.bakeStartGuide(ctx, room, biome);
     }
 
     /* 2.5D 墙脚环境光遮蔽（AO）：北墙投影更深，门洞处自然断开 */
     this.bakeWallAO(ctx, room);
+  },
+
+  resolveTileFrame: function (asset, tileName, frameOffset) {
+    if (!asset || !asset.frames || !asset.frames.length) return null;
+    var idx = null;
+    var tag = asset.tags && asset.tags[tileName];
+    if (tag) {
+      var len = Math.max(1, (tag.to | 0) - (tag.from | 0) + 1);
+      idx = (tag.from | 0) + (((frameOffset || 0) % len + len) % len);
+    } else if (asset.anim && asset.anim.tiles && asset.anim.tiles[tileName] !== undefined) {
+      var cfg = asset.anim.tiles[tileName];
+      if (typeof cfg === 'number') {
+        idx = cfg;
+      } else if (Array.isArray(cfg.frames) && cfg.frames.length) {
+        idx = cfg.frames[((frameOffset || 0) % cfg.frames.length + cfg.frames.length) % cfg.frames.length];
+      } else if (typeof cfg.from === 'number') {
+        var to = typeof cfg.to === 'number' ? cfg.to : cfg.from;
+        var tlen = Math.max(1, to - cfg.from + 1);
+        idx = cfg.from + (((frameOffset || 0) % tlen + tlen) % tlen);
+      } else if (typeof cfg.frame === 'number') {
+        idx = cfg.frame;
+      }
+    }
+    if (idx === null || idx < 0 || idx >= asset.frames.length) return null;
+    return asset.frames[idx];
+  },
+
+  drawTileFrame: function (ctx, asset, tileName, dx, dy, dw, dh, sxOff, syOff, sw, sh, frameOffset) {
+    var f = this.resolveTileFrame(asset, tileName, frameOffset);
+    if (!f && tileName === 'wall_corner') f = this.resolveTileFrame(asset, 'wall_face', frameOffset);
+    if (!f && tileName === 'pillar_cap') f = this.resolveTileFrame(asset, 'wall_top', frameOffset);
+    if (!f || !asset.img) return false;
+    var sx = f.x + (sxOff || 0);
+    var sy = f.y + (syOff || 0);
+    var sWidth = sw || f.w;
+    var sHeight = sh || f.h;
+    ctx.drawImage(asset.img, sx, sy, sWidth, sHeight, dx, dy, dw, dh);
+    return true;
+  },
+
+  bakeRoomPixelTiles: function (ctx, room, biome, tileAsset) {
+    var T = 40; /* 20 art px = 40 logical units */
+    var cols = Math.round(room.w / T);
+    var rows = Math.round(room.h / T);
+    for (var ty = 0; ty < rows; ty++) {
+      for (var tx = 0; tx < cols; tx++) {
+        var h = S.World.tileHash(room.gx * 29 + tx, room.gy * 29 + ty);
+        var tName = h < 0.60 ? 'floor_0' : (h < 0.86 ? 'floor_1' : 'floor_2');
+        if (!this.drawTileFrame(ctx, tileAsset, tName, tx * T, ty * T, T, T)) {
+          this.drawTileFrame(ctx, tileAsset, 'floor_0', tx * T, ty * T, T, T);
+        }
+      }
+    }
   },
 
   bakeFloorPattern: function (ctx, room, biome, R) {
@@ -929,6 +1046,25 @@ S.Renderer = {
     ctx.restore();
   },
 
+  bakeStartGuidePlate: function (ctx, room, biome) {
+    var linesCount = 7;
+    var lineH = 31;
+    var cx = room.w / 2;
+    var cy = room.h / 2 - 150;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, 0.72);
+    var plateW = 410, plateH = linesCount * lineH + 30;
+    ctx.fillStyle = 'rgba(10,12,16,0.52)';
+    S.roundRect(ctx, -plateW / 2, -plateH / 2, plateW, plateH, 8);
+    ctx.fill();
+    ctx.strokeStyle = biome.palette.wallTrim || 'rgba(190,168,120,0.34)';
+    ctx.lineWidth = 1.6;
+    S.roundRect(ctx, -plateW / 2 + 1, -plateH / 2 + 1, plateW - 2, plateH - 2, 8);
+    ctx.stroke();
+    ctx.restore();
+  },
+
   bakeStartGuide: function (ctx, room, biome) {
     var lines = [
       'WASD 移动 · 鼠标 瞄准',
@@ -1045,66 +1181,172 @@ S.Renderer = {
   },
 
   /* ==================================================================
-   *  3. 世界主体绘制（远景 + 预烘焙房间 + 2.5D 墙体与柱头）
+   *  3. 世界主体绘制（远景 + 预烘焙房间 + 2.5D 墙体与柱头 + 两段式锐利缩放）
    * ================================================================== */
-  drawWorld: function (ctx, game) {
+  drawPixelFrame: function (ctx, game, vp) {
+    var artW = vp.artW || 512;
+    var artH = vp.artH || 288;
+    var destCanvas = (ctx && ctx.canvas) || (game && game.canvas);
+    var destW = destCanvas ? destCanvas.width : S.W;
+    var destH = destCanvas ? destCanvas.height : S.H;
+    var N = Math.max(1, Math.ceil(Math.max(destW / artW, destH / artH)));
+    var sharpW = artW * N;
+    var sharpH = artH * N;
+
+    this.ensurePixelCanvases(artW, artH, sharpW, sharpH);
+
+    var camArtX = Math.round(S.Camera.ox / 2);
+    var camArtY = Math.round(S.Camera.oy / 2);
+    var renderOx = camArtX * 2;
+    var renderOy = camArtY * 2;
+    S.Camera.renderOx = renderOx;
+    S.Camera.renderOy = renderOy;
+
+    var pctx = this.pixelCtx;
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.imageSmoothingEnabled = false;
+    pctx.globalAlpha = 1;
+    pctx.globalCompositeOperation = 'source-over';
+    pctx.clearRect(0, 0, artW, artH);
+
+    var pxOpts = {
+      pixel: true,
+      overlaySplit: true,
+      w: artW,
+      h: artH,
+      viewW: artW * 2,
+      viewH: artH * 2,
+      ox: renderOx,
+      oy: renderOy,
+      camArtX: camArtX,
+      camArtY: camArtY
+    };
+
+    this.drawWorld(pctx, game, pxOpts);
+    this.drawScene(pctx, game, pxOpts);
+    this.drawLighting(pctx, game, pxOpts);
+
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
     var biome = S.Biomes.get(S.World.biomeId);
-    this.drawExteriorBackdrop(ctx, biome, game.time);
+    this.drawWeather(pctx, biome, artW, artH);
+    if (this.vignette) pctx.drawImage(this.vignette, 0, 0, artW, artH);
+
+    /* 两段式锐利缩放：pixelCanvas -> sharpCanvas (整数倍最近邻) -> 主画布 (高质量平滑缩小) */
+    var sctx = this.sharpCtx;
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.imageSmoothingEnabled = false;
+    sctx.clearRect(0, 0, sharpW, sharpH);
+    sctx.drawImage(this.pixelCanvas, 0, 0, artW, artH, 0, 0, sharpW, sharpH);
 
     ctx.save();
-    S.Camera.apply(ctx);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.sharpCanvas, 0, 0, sharpW, sharpH, 0, 0, destW, destH);
+    ctx.restore();
+  },
 
-    var camX0 = S.Camera.ox;
-    var camY0 = S.Camera.oy;
-    var camX1 = camX0 + S.W;
-    var camY1 = camY0 + S.H;
-    var m = S.World.WALL + 30;
+  drawWorld: function (ctx, game, opts) {
+    opts = opts || {};
+    var isPixel = !!opts.pixel;
+    var biome = S.Biomes.get(S.World.biomeId);
+    var viewW = opts.viewW || S.W;
+    var viewH = opts.viewH || S.H;
+    var ox = opts.ox !== undefined ? opts.ox : S.Camera.ox;
+    var oy = opts.oy !== undefined ? opts.oy : S.Camera.oy;
+    var bgW = isPixel ? (opts.w || Math.round(viewW / 2)) : viewW;
+    var bgH = isPixel ? (opts.h || Math.round(viewH / 2)) : viewH;
+
+    if (!isPixel) {
+      this.drawExteriorBackdrop(ctx, biome, game.time, bgW, bgH, ox, oy);
+    } else {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.drawExteriorBackdrop(ctx, biome, game.time, bgW, bgH, ox, oy);
+      ctx.restore();
+    }
+
+    ctx.save();
+    if (isPixel) {
+      var camArtX = opts.camArtX !== undefined ? opts.camArtX : Math.round(ox / 2);
+      var camArtY = opts.camArtY !== undefined ? opts.camArtY : Math.round(oy / 2);
+      ctx.setTransform(0.5, 0, 0, 0.5, -camArtX, -camArtY);
+    } else {
+      ctx.translate(-Math.round(ox), -Math.round(oy));
+    }
+
+    var camX0 = ox;
+    var camY0 = oy;
+    var camX1 = camX0 + viewW;
+    var camY1 = camY0 + viewH;
+    var m = S.World.WALL + 60;
     var i, r;
 
-    /* 预烘焙房间地面 */
+    var tileAsset = (isPixel && biome.id === 'lothric' && S.Sprites && S.Sprites.isReady && S.Sprites.isReady())
+      ? S.Sprites.get('lothric_tiles')
+      : null;
+    var useLothricPixelWalls = !!(tileAsset && tileAsset.img);
+
+    /* 预烘焙房间地面与门槛 */
     for (i = 0; i < S.World.rooms.length; i++) {
       r = S.World.rooms[i];
       if (r.x1 < camX0 - m || r.x0 > camX1 + m || r.y1 < camY0 - m || r.y0 > camY1 + m) continue;
-      var rc = this.getRoomCanvas(r, biome);
+      var rc = this.getRoomCanvas(r, biome, isPixel);
       ctx.drawImage(rc, r.x0, r.y0, r.w, r.h);
-      this.drawDoorThresholds(ctx, r, biome);
+      this.drawDoorThresholds(ctx, r, biome, tileAsset);
     }
 
-    /* 墙体与石柱落影（统一先画） */
-    ctx.fillStyle = 'rgba(0,0,0,0.52)';
-    for (i = 0; i < S.World.walls.length; i++) {
-      var w = S.World.walls[i];
-      if (w.x + w.w < camX0 - 30 || w.x > camX1 + 30 || w.y + w.h < camY0 - 30 || w.y > camY1 + 30) continue;
-      ctx.fillRect(w.x + 6, w.y + 9, w.w, w.h);
-    }
-    for (i = 0; i < S.World.posts.length; i++) {
-      var p = S.World.posts[i];
-      if (p.x + p.w < camX0 - 30 || p.x > camX1 + 30 || p.y + p.h < camY0 - 30 || p.y > camY1 + 30) continue;
-      ctx.fillRect(p.x + 6, p.y + 9, p.w, p.h);
-    }
+    if (!useLothricPixelWalls) {
+      /* 墙体与石柱落影（统一先画） */
+      ctx.fillStyle = 'rgba(0,0,0,0.52)';
+      for (i = 0; i < S.World.walls.length; i++) {
+        var w = S.World.walls[i];
+        if (w.x + w.w < camX0 - 30 || w.x > camX1 + 30 || w.y + w.h < camY0 - 30 || w.y > camY1 + 30) continue;
+        ctx.fillRect(w.x + 6, w.y + 9, w.w, w.h);
+      }
+      for (i = 0; i < S.World.posts.length; i++) {
+        var p = S.World.posts[i];
+        if (p.x + p.w < camX0 - 30 || p.x > camX1 + 30 || p.y + p.h < camY0 - 30 || p.y > camY1 + 30) continue;
+        ctx.fillRect(p.x + 6, p.y + 9, p.w, p.h);
+      }
 
-    /* 2.5D 墙体与拐角柱 */
-    for (i = 0; i < S.World.walls.length; i++) {
-      var wl = S.World.walls[i];
-      if (wl.x + wl.w < camX0 - 30 || wl.x > camX1 + 30 || wl.y + wl.h < camY0 - 30 || wl.y > camY1 + 30) continue;
-      this.drawWall25D(ctx, wl, biome);
-    }
-    for (i = 0; i < S.World.posts.length; i++) {
-      var ps = S.World.posts[i];
-      if (ps.x + ps.w < camX0 - 30 || ps.x > camX1 + 30 || ps.y + ps.h < camY0 - 30 || ps.y > camY1 + 30) continue;
-      this.drawPost25D(ctx, ps, biome);
+      /* 2.5D 墙体与拐角柱 */
+      for (i = 0; i < S.World.walls.length; i++) {
+        var wl = S.World.walls[i];
+        if (wl.x + wl.w < camX0 - 30 || wl.x > camX1 + 30 || wl.y + wl.h < camY0 - 30 || wl.y > camY1 + 30) continue;
+        this.drawWall25D(ctx, wl, biome);
+      }
+      for (i = 0; i < S.World.posts.length; i++) {
+        var ps = S.World.posts[i];
+        if (ps.x + ps.w < camX0 - 30 || ps.x > camX1 + 30 || ps.y + ps.h < camY0 - 30 || ps.y > camY1 + 30) continue;
+        this.drawPost25D(ctx, ps, biome);
+      }
     }
 
     ctx.restore();
   },
 
-  drawDoorThresholds: function (ctx, room, biome) {
+  drawDoorThresholds: function (ctx, room, biome, tileAsset) {
     var pal = biome.palette;
+    var hasTiles = !!(tileAsset && tileAsset.img);
     for (var i = 0; i < S.World.DIRS.length; i++) {
       var k = S.World.DIRS[i].k;
       if (!room.doors[k]) continue;
       var g = S.World.doorRect(room, k);
       var horiz = g.w > g.h;
+
+      if (hasTiles) {
+        if (horiz) {
+          for (var tx = 0; tx < g.w; tx += 40) {
+            this.drawTileFrame(ctx, tileAsset, 'threshold', g.x + tx, g.y, Math.min(40, g.w - tx), 40);
+          }
+        } else {
+          for (var ty = 0; ty < g.h; ty += 40) {
+            this.drawTileFrame(ctx, tileAsset, 'threshold', g.x, g.y + ty, 40, Math.min(40, g.h - ty));
+          }
+        }
+        continue;
+      }
 
       ctx.fillStyle = pal.doorBase;
       ctx.fillRect(g.x, g.y, g.w, g.h);
@@ -1378,15 +1620,25 @@ S.Renderer = {
   },
 
   /* ==================================================================
-   *  4. 动态离屏光照与区域色调辉光（四分之一分辨率暗罩 + 局部光源直绘辉光，极速且柔和）
+   *  4. 动态离屏光照与区域色调辉光
    * ================================================================== */
-  drawLighting: function (ctx, game) {
+  drawLighting: function (ctx, game, opts) {
+    opts = opts || {};
+    var isPixel = !!opts.pixel;
     var biome = S.Biomes.get(S.World.biomeId);
     var pal = biome.palette;
-    var sc = this.lightScale;
-    var lw = this.lightCanvas.width;
-    var lh = this.lightCanvas.height;
+    var viewW = opts.viewW || S.W;
+    var viewH = opts.viewH || S.H;
+    var ox = opts.ox !== undefined ? opts.ox : S.Camera.ox;
+    var oy = opts.oy !== undefined ? opts.oy : S.Camera.oy;
+    var destW = isPixel ? (opts.w || Math.round(viewW / 2)) : viewW;
+    var destH = isPixel ? (opts.h || Math.round(viewH / 2)) : viewH;
+    var lw = isPixel ? destW : Math.round(S.W * this.lightScale);
+    var lh = isPixel ? destH : Math.round(S.H * this.lightScale);
+    this.ensureLightCanvas(lw, lh);
     var lc = this.lightCtx;
+    var lscX = lw / viewW;
+    var lscY = lh / viewH;
 
     lc.setTransform(1, 0, 0, 1, 0, 0);
     lc.globalCompositeOperation = 'source-over';
@@ -1396,36 +1648,43 @@ S.Renderer = {
     lc.globalCompositeOperation = 'destination-out';
 
     var glowSprite = this.getGlowSprite(biome);
-    var lights = this.collectLights(game, biome);
+    var lights = this.collectLights(game, biome, ox, oy, viewW, viewH);
     var i, l, sx, sy, sr;
     for (i = 0; i < lights.length; i++) {
       l = lights[i];
-      sx = (l.x - S.Camera.ox) * sc;
-      sy = (l.y - S.Camera.oy) * sc;
-      sr = l.r * sc;
+      sx = (l.x - ox) * lscX;
+      sy = (l.y - oy) * lscY;
+      sr = l.r * lscX;
       if (sx < -sr || sy < -sr || sx > lw + sr || sy > lh + sr) continue;
       lc.drawImage(this.lightSprite, sx - sr, sy - sr, sr * 2, sr * 2);
     }
 
-    ctx.drawImage(this.lightCanvas, 0, 0, S.W, S.H);
-
-    /* 直接在主画布局部绘制点光源辉光，避免全屏 1280×720 离屏加法混合回读开销 */
     ctx.save();
+    if (isPixel) ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.lightCanvas, 0, 0, destW, destH);
+
+    /* 直接在主画布局部绘制点光源辉光 */
+    var dscX = destW / viewW;
+    var dscY = destH / viewH;
     ctx.globalCompositeOperation = 'lighter';
     for (i = 0; i < lights.length; i++) {
       l = lights[i];
       if (!l.warm || l.warm < 0.2) continue;
-      var wx = l.x - S.Camera.ox;
-      var wy = l.y - S.Camera.oy;
-      var gr = l.r * 0.88;
-      if (wx < -gr || wy < -gr || wx > S.W + gr || wy > S.H + gr) continue;
+      var wx = (l.x - ox) * dscX;
+      var wy = (l.y - oy) * dscY;
+      var gr = l.r * 0.88 * dscX;
+      if (wx < -gr || wy < -gr || wx > destW + gr || wy > destH + gr) continue;
       ctx.globalAlpha = S.clamp(l.warm, 0, 1);
       ctx.drawImage(glowSprite, wx - gr, wy - gr, gr * 2, gr * 2);
     }
     ctx.restore();
   },
 
-  collectLights: function (game, biome) {
+  collectLights: function (game, biome, ox, oy, viewW, viewH) {
+    var camOx = ox !== undefined ? ox : S.Camera.ox;
+    var camOy = oy !== undefined ? oy : S.Camera.oy;
+    var vw = viewW || S.W;
+    var vh = viewH || S.H;
     var out = [];
     var t = game.time;
     var p = game.player;
@@ -1445,8 +1704,8 @@ S.Renderer = {
     }
 
     var rooms = S.World.rooms;
-    var vx0 = S.Camera.ox - 260, vy0 = S.Camera.oy - 260;
-    var vx1 = vx0 + S.W + 520, vy1 = vy0 + S.H + 520;
+    var vx0 = camOx - 260, vy0 = camOy - 260;
+    var vx1 = vx0 + vw + 520, vy1 = vy0 + vh + 520;
     var roomRadius = biome.id === 'untended_graves' ? 430 : 680;
     for (i = 0; i < rooms.length; i++) {
       var rm = rooms[i];
@@ -1489,76 +1748,280 @@ S.Renderer = {
     return out;
   },
 
+  buildLothricWallSortItems: function (tileAsset, game, camX0, camY0, camX1, camY1) {
+    var self = this;
+    var P = S.World.PITCH;
+    var list = [];
+    var i;
+
+    function pushTileDraw(sortY, fn) {
+      list.push({ sortY: sortY, draw: fn });
+    }
+
+    for (i = 0; i < S.World.walls.length; i++) {
+      (function (w) {
+        if (w.x + w.w < camX0 - 40 || w.x > camX1 + 40 || w.y + w.h < camY0 - 60 || w.y > camY1 + 60) return;
+        if (w.w >= w.h) {
+          /* 水平墙：wallFace [w.x, w.y, w.w, 40]，wallTop [w.x, w.y - 40, w.w, 40] */
+          var localX = ((w.x % P) + P) % P;
+          var isHalf340 = Math.abs(w.w - 340) < 1;
+          var isLeftJamb = isHalf340 && Math.abs(localX - 20) < 1;
+          var isRightJamb = isHalf340 && Math.abs(localX - 560) < 1;
+          pushTileDraw(w.y + 40, function (ctx) {
+            if (isLeftJamb) {
+              for (var k = 0; k < 8; k++) {
+                self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x + k * 40, w.y - 40, 40, 40);
+                self.drawTileFrame(ctx, tileAsset, 'wall_face', w.x + k * 40, w.y, 40, 40);
+              }
+              self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x + 320, w.y - 40, 20, 40, 0, 0, 10, 20);
+              self.drawTileFrame(ctx, tileAsset, 'wall_face', w.x + 320, w.y, 20, 40, 0, 0, 10, 20);
+            } else if (isRightJamb) {
+              self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x, w.y - 40, 20, 40, 10, 0, 10, 20);
+              self.drawTileFrame(ctx, tileAsset, 'wall_face', w.x, w.y, 20, 40, 10, 0, 10, 20);
+              for (var k2 = 0; k2 < 8; k2++) {
+                self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x + 20 + k2 * 40, w.y - 40, 40, 40);
+                self.drawTileFrame(ctx, tileAsset, 'wall_face', w.x + 20 + k2 * 40, w.y, 40, 40);
+              }
+            } else {
+              for (var tx = 0; tx < w.w; tx += 40) {
+                var segW = Math.min(40, w.w - tx);
+                var sw = Math.round(segW / 2);
+                self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x + tx, w.y - 40, segW, 40, 0, 0, sw, 20);
+                self.drawTileFrame(ctx, tileAsset, 'wall_face', w.x + tx, w.y, segW, 40, 0, 0, sw, 20);
+              }
+            }
+          });
+        } else {
+          /* 垂直墙：逐格切片 Y 排序，不侵入 [360..560] 门洞 */
+          var localY = ((w.y % P) + P) % P;
+          var isV340 = Math.abs(w.h - 340) < 1;
+          var isTopJamb = isV340 && Math.abs(localY - 20) < 1;
+          var isBotJamb = isV340 && Math.abs(localY - 560) < 1;
+
+          if (isTopJamb) {
+            for (var kt = 0; kt < 7; kt++) {
+              (function (ty) {
+                pushTileDraw(ty + 40, function (ctx) {
+                  self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x, ty, 40, 40);
+                });
+              })(w.y + kt * 40);
+            }
+            (function (tyHalf, tyFace) {
+              pushTileDraw(tyHalf + 20, function (ctx) {
+                self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x, tyHalf, 40, 20, 0, 0, 20, 10);
+              });
+              pushTileDraw(tyFace + 40, function (ctx) {
+                self.drawTileFrame(ctx, tileAsset, 'wall_face', w.x, tyFace, 40, 40);
+              });
+            })(w.y + 280, w.y + 300);
+          } else if (isBotJamb) {
+            pushTileDraw(w.y + 20, function (ctx) {
+              self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x, w.y, 40, 20, 0, 10, 20, 10);
+            });
+            for (var kb = 0; kb < 7; kb++) {
+              (function (ty) {
+                pushTileDraw(ty + 40, function (ctx) {
+                  self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x, ty, 40, 40);
+                });
+              })(w.y + 20 + kb * 40);
+            }
+          } else {
+            var yEnd = w.y + w.h - 40;
+            for (var ty2 = w.y; ty2 < yEnd; ty2 += 40) {
+              (function (tySlice, thSlice) {
+                pushTileDraw(tySlice + thSlice, function (ctx) {
+                  self.drawTileFrame(ctx, tileAsset, 'wall_top', w.x, tySlice, 40, thSlice, 0, 0, 20, Math.round(thSlice / 2));
+                });
+              })(ty2, Math.min(40, yEnd - ty2));
+            }
+          }
+        }
+      })(S.World.walls[i]);
+    }
+
+    for (i = 0; i < S.World.posts.length; i++) {
+      (function (ps) {
+        if (ps.x + ps.w < camX0 - 40 || ps.x > camX1 + 40 || ps.y + ps.h < camY0 - 60 || ps.y > camY1 + 60) return;
+        var gx = Math.round((ps.x + 20) / P);
+        var gy = Math.round((ps.y + 20) / P);
+        var hasSouthWall = !!(S.World.grid[S.World.key(gx - 1, gy)] || S.World.grid[S.World.key(gx, gy)]);
+        pushTileDraw(ps.y + 40, function (ctx) {
+          self.drawTileFrame(ctx, tileAsset, 'pillar_cap', ps.x, ps.y - 40, 40, 40);
+          self.drawTileFrame(ctx, tileAsset, hasSouthWall ? 'wall_top' : 'wall_corner', ps.x, ps.y, 40, 40);
+        });
+      })(S.World.posts[i]);
+    }
+
+    var gateFrame = Math.floor(((game && game.time) || 0) * 6) % 4;
+    for (i = 0; i < S.World.gates.length; i++) {
+      (function (g) {
+        var horiz = g.w > g.h;
+        if (horiz) {
+          pushTileDraw(g.y + 40, function (ctx) {
+            for (var k = 0; k < 5; k++) {
+              self.drawTileFrame(ctx, tileAsset, 'fog_gate', g.x + k * 40, g.y, 40, 40, 0, 0, 20, 20, gateFrame);
+            }
+          });
+        } else {
+          for (var k2 = 0; k2 < 5; k2++) {
+            (function (gy) {
+              pushTileDraw(gy + 40, function (ctx) {
+                self.drawTileFrame(ctx, tileAsset, 'fog_gate', g.x, gy, 40, 40, 0, 0, 20, 20, gateFrame);
+              });
+            })(g.y + k2 * 40);
+          }
+        }
+      })(S.World.gates[i]);
+    }
+
+    return list;
+  },
+
   /* ==================================================================
    *  5. 场景层绘制（火盆 / 雾门 / 传送门 / 初火 / 道具 / 实体 / 特效）
    * ================================================================== */
-  drawScene: function (ctx, game) {
+  drawScene: function (ctx, game, opts) {
+    opts = opts || {};
+    var isPixel = !!opts.pixel;
+    var overlaySplit = !!opts.overlaySplit;
+    var viewW = opts.viewW || S.W;
+    var viewH = opts.viewH || S.H;
+    var ox = opts.ox !== undefined ? opts.ox : S.Camera.ox;
+    var oy = opts.oy !== undefined ? opts.oy : S.Camera.oy;
     var biome = S.Biomes.get(S.World.biomeId);
 
     ctx.save();
-    S.Camera.apply(ctx);
+    if (isPixel) {
+      var camArtX = opts.camArtX !== undefined ? opts.camArtX : Math.round(ox / 2);
+      var camArtY = opts.camArtY !== undefined ? opts.camArtY : Math.round(oy / 2);
+      ctx.setTransform(0.5, 0, 0, 0.5, -camArtX, -camArtY);
+    } else {
+      ctx.translate(-Math.round(ox), -Math.round(oy));
+    }
 
-    this.drawTorches(ctx, game, biome);
-    this.drawGates(ctx, game, biome);
-    this.drawPortals(ctx, game);
-    this.drawEndingAltar(ctx, game);
-    this.drawBlessingPoint(ctx, game, biome);
+    var tileAsset = (isPixel && biome.id === 'lothric' && S.Sprites && S.Sprites.isReady && S.Sprites.isReady())
+      ? S.Sprites.get('lothric_tiles')
+      : null;
+    var useLothricPixelWalls = !!(tileAsset && tileAsset.img);
+    var drawOpts = { pixel: isPixel, overlaySplit: overlaySplit, ox: ox, oy: oy, viewW: viewW, viewH: viewH };
+
+    this.drawTorches(ctx, game, biome, drawOpts, tileAsset);
+    if (!useLothricPixelWalls) this.drawGates(ctx, game, biome);
+    this.drawPortals(ctx, game, drawOpts);
+    this.drawEndingAltar(ctx, game, drawOpts);
+    this.drawBlessingPoint(ctx, game, biome, drawOpts);
     this.drawItem(ctx, game);
     this.drawEnderEffects(ctx, game);
-    this.drawDoorSigns(ctx, S.Camera.ox, S.Camera.oy, S.Camera.ox + S.W, S.Camera.oy + S.H);
+    if (!overlaySplit) {
+      this.drawDoorSigns(ctx, ox, oy, ox + viewW, oy + viewH);
+    }
 
     var i;
     for (i = 0; i < game.hazards.length; i++) game.hazards[i].draw(ctx);
     for (i = 0; i < game.projectiles.length; i++) game.projectiles[i].draw(ctx);
 
-    var actors = [];
-    for (i = 0; i < game.enemies.length; i++) if (!game.enemies[i].dead) actors.push(game.enemies[i]);
-    if (game.boss && (!game.boss.dead || game.boss.deathT < 3)) actors.push(game.boss);
-    if (game.player) actors.push(game.player);
-    actors.sort(function (a, b) { return a.y - b.y; });
-
+    var sortQueue = [];
     for (i = 0; i < game.enemies.length; i++) {
-      if (game.enemies[i].dead && game.enemies[i].deathT < 1.5) game.enemies[i].draw(ctx);
+      var en = game.enemies[i];
+      if (en.dead && en.deathT >= 1.5) continue;
+      if (en.dead) {
+        (function (enemy) {
+          sortQueue.push({ sortY: enemy.y - 10000, draw: function (c) { enemy.draw(c, drawOpts); } });
+        })(en);
+      } else {
+        (function (enemy) {
+          sortQueue.push({ sortY: enemy.y, draw: function (c) { enemy.draw(c, drawOpts); } });
+        })(en);
+      }
     }
-    for (i = 0; i < actors.length; i++) actors[i].draw(ctx);
+    if (game.boss && (!game.boss.dead || game.boss.deathT < 3)) {
+      sortQueue.push({ sortY: game.boss.y, draw: function (c) { game.boss.draw(c, drawOpts); } });
+    }
+    if (game.player) {
+      sortQueue.push({ sortY: game.player.y, draw: function (c) { game.player.draw(c, drawOpts); } });
+    }
+    if (game.testProps && game.testProps.length) {
+      var self = this;
+      for (i = 0; i < game.testProps.length; i++) {
+        (function (tp) {
+          sortQueue.push({
+            sortY: tp.y,
+            draw: function (c) { self.drawProp(c, tp.id, tp.x, tp.y, tp.frame || 0); }
+          });
+        })(game.testProps[i]);
+      }
+    }
 
-    this.drawCoulomb(ctx, game);
-    this.drawBossChargeMarks(ctx, game);
+    if (useLothricPixelWalls) {
+      var wallItems = this.buildLothricWallSortItems(tileAsset, game, ox, oy, ox + viewW, oy + viewH);
+      for (i = 0; i < wallItems.length; i++) sortQueue.push(wallItems[i]);
+    }
+
+    sortQueue.sort(function (a, b) { return a.sortY - b.sortY; });
+    for (i = 0; i < sortQueue.length; i++) sortQueue[i].draw(ctx);
+
+    this.drawCoulomb(ctx, game, drawOpts);
+    this.drawBossChargeMarks(ctx, game, drawOpts);
 
     if (game.state !== 'victory') S.fx.draw(ctx);
 
-    for (i = 0; i < game.floaters.length; i++) {
-      var f = game.floaters[i];
-      var a = Math.min(1, f.t / 0.15) * Math.min(1, (1.1 - f.t) / 0.4);
-      ctx.globalAlpha = Math.max(0, a);
-      ctx.font = '600 15px ' + S.UI_FONT;
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(0,0,0,0.65)';
-      ctx.fillText(f.text, f.x + 1, f.y + 1);
-      ctx.fillStyle = f.color;
-      ctx.fillText(f.text, f.x, f.y);
-      ctx.globalAlpha = 1;
+    if (!overlaySplit) {
+      for (i = 0; i < game.floaters.length; i++) {
+        var f = game.floaters[i];
+        var a = Math.min(1, f.t / 0.15) * Math.min(1, (1.1 - f.t) / 0.4);
+        ctx.globalAlpha = Math.max(0, a);
+        ctx.font = '600 15px ' + S.UI_FONT;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillText(f.text, f.x + 1, f.y + 1);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
+        ctx.globalAlpha = 1;
+      }
     }
     ctx.textAlign = 'left';
     ctx.restore();
 
-    /* 屏幕空间区域天气粒子与暗角 */
-    this.drawWeather(ctx, biome);
-    ctx.drawImage(this.vignette, 0, 0, S.W, S.H);
+    if (!isPixel) {
+      /* 屏幕空间区域天气粒子与暗角 */
+      this.drawWeather(ctx, biome, viewW, viewH);
+      ctx.drawImage(this.vignette, 0, 0, viewW, viewH);
+    }
   },
 
   /* 区域定制火盆 / 灵火 / 街灯 / 锻炉 / 烛台 / 墓灯 */
-  drawTorches: function (ctx, game, biome) {
+  drawTorches: function (ctx, game, biome, opts, tileAsset) {
+    opts = opts || {};
     var list = S.World.torches;
     var pal = biome.palette;
     var style = pal.torchStyle;
     var t = game.time;
-    var camX0 = S.Camera.ox - 70, camY0 = S.Camera.oy - 70;
-    var camX1 = camX0 + S.W + 140, camY1 = camY0 + S.H + 140;
+    var viewW = opts.viewW || S.W;
+    var viewH = opts.viewH || S.H;
+    var ox = opts.ox !== undefined ? opts.ox : S.Camera.ox;
+    var oy = opts.oy !== undefined ? opts.oy : S.Camera.oy;
+    var camX0 = ox - 70, camY0 = oy - 70;
+    var camX1 = camX0 + viewW + 140, camY1 = camY0 + viewH + 140;
+    var hasPixelTorch = !!(tileAsset && tileAsset.img);
+    var torchFrame = Math.floor(t * 7) % 4;
 
     for (var i = 0; i < list.length; i++) {
       var tp = list[i];
       if (tp.x < camX0 || tp.x > camX1 || tp.y < camY0 || tp.y > camY1) continue;
+
+      if (hasPixelTorch) {
+        var sx = Math.round(tp.x / 2) * 2;
+        var sy = Math.round(tp.y / 2) * 2;
+        if (this.drawTileFrame(ctx, tileAsset, 'torch', sx - 20, sy - 28, 40, 40, 0, 0, 20, 20, (torchFrame + i) % 4)) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          var pHalo = this.getTorchHaloSprite(biome);
+          ctx.globalAlpha = 0.55;
+          ctx.drawImage(pHalo, sx - 32, sy - 44, 64, 64);
+          ctx.restore();
+          continue;
+        }
+      }
 
       /* 底座投影 */
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -1731,9 +2194,10 @@ S.Renderer = {
   },
 
   /* 击败 Boss 后开启的分支 / 秘境 / 终焉传送门 */
-  drawPortals: function (ctx, game) {
+  drawPortals: function (ctx, game, opts) {
     var list = game.portals;
     if (!list || !list.length) return;
+    var overlaySplit = !!(opts && opts.overlaySplit);
     var t = game.time;
     var near = game.nearestPortal ? game.nearestPortal() : null;
 
@@ -1803,6 +2267,8 @@ S.Renderer = {
       }
       ctx.restore();
 
+      if (overlaySplit) continue;
+
       /* 目的地雕花铭牌 */
       ctx.save();
       var title = pt.name;
@@ -1834,9 +2300,10 @@ S.Renderer = {
   },
 
   /* 第 5 层终焉：初始火炉中央的「初始之火」螺旋剑祭坛 */
-  drawEndingAltar: function (ctx, game) {
+  drawEndingAltar: function (ctx, game, opts) {
     var a = game.endingAltar;
     if (!a) return;
+    var overlaySplit = !!(opts && opts.overlaySplit);
     var t = game.time;
     var x = a.x, y = a.y;
 
@@ -1891,6 +2358,8 @@ S.Renderer = {
     ctx.stroke();
     ctx.restore();
 
+    if (overlaySplit) return;
+
     /* 铭牌 */
     ctx.save();
     var bw = 152, bh = 44;
@@ -1912,13 +2381,19 @@ S.Renderer = {
   },
 
   /* 商店中央赐福点（艾尔登法环风格：金色光柱 + 飘浮金辉粒子 + 地面同心微光法阵） */
-  drawBlessingPoint: function (ctx, game, biome) {
+  drawBlessingPoint: function (ctx, game, biome, opts) {
     var bp = S.World && S.World.blessingPoint;
     if (!bp) return;
+    opts = opts || {};
+    var overlaySplit = !!opts.overlaySplit;
+    var viewW = opts.viewW || S.W;
+    var viewH = opts.viewH || S.H;
+    var ox = opts.ox !== undefined ? opts.ox : S.Camera.ox;
+    var oy = opts.oy !== undefined ? opts.oy : S.Camera.oy;
     var x = bp.x;
     var y = bp.y;
-    var camX0 = S.Camera.ox - 160, camY0 = S.Camera.oy - 200;
-    var camX1 = camX0 + S.W + 320, camY1 = camY0 + S.H + 360;
+    var camX0 = ox - 160, camY0 = oy - 200;
+    var camX1 = camX0 + viewW + 320, camY1 = camY0 + viewH + 360;
     if (x < camX0 || x > camX1 || y < camY0 || y > camY1) return;
 
     var t = game ? (game.time || 0) : 0;
@@ -2042,6 +2517,8 @@ S.Renderer = {
     }
 
     ctx.restore();
+
+    if (overlaySplit) return;
 
     /* 铭牌（保持与商店其他元素协调） */
     ctx.save();
@@ -2463,7 +2940,8 @@ S.Renderer = {
   },
 
   /* 库仑定律：末影剑电场 / 电弧 / 敌人电荷标记 */
-  drawCoulomb: function (ctx, game) {
+  drawCoulomb: function (ctx, game, opts) {
+    var overlaySplit = !!(opts && opts.overlaySplit);
     var i;
     var f = game.coulombField;
     if (f) {
@@ -2544,7 +3022,7 @@ S.Renderer = {
         }
         ctx.restore();
       }
-      if (!e.charge) continue;
+      if (overlaySplit || !e.charge) continue;
       var positive = e.charge > 0;
       ctx.save();
       ctx.font = '700 15px ' + font;
@@ -2563,14 +3041,15 @@ S.Renderer = {
   },
 
   /* 雷公电母：玩家 / 剑 / 云剑上的电荷标记 */
-  drawBossChargeMarks: function (ctx, game) {
+  drawBossChargeMarks: function (ctx, game, opts) {
+    var overlaySplit = !!(opts && opts.overlaySplit);
     var p = game.player;
     if (!p) return;
     var t = game.time;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (p.charge) {
+    if (!overlaySplit && p.charge) {
       var col = p.charge.polarity > 0 ? 'rgba(255,170,110,0.95)' : 'rgba(150,215,255,0.95)';
       var ty = p.y - p.r - 34 + Math.sin(t * 3) * 2;
       ctx.globalCompositeOperation = 'lighter';
@@ -2596,7 +3075,7 @@ S.Renderer = {
       }
       ctx.globalCompositeOperation = 'source-over';
     }
-    if (p.swordOut && p.swordCharge) {
+    if (!overlaySplit && p.swordOut && p.swordCharge) {
       var sx = p.swordX, sy = p.swordY - 30;
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = p.swordCharge.polarity > 0 ? 'rgba(255,150,90,0.2)' : 'rgba(120,190,255,0.2)';
@@ -3121,8 +3600,163 @@ S.Renderer = {
     ctx.restore();
   },
 
+  drawPlayerPixel: function (ctx, p, game) {
+    if (!S.Sprites || !S.Sprites.isReady || !S.Sprites.isReady()) return false;
+    var cid = p.classId || (game && game.selectedClassId) || 'vagabond';
+    if (cid !== 'vagabond') return false;
+    if (game && game.run && game.run.equippedWeapon === 'ender_sword') return false;
+    if (p.state === 'use_item' || p.state === 'riposte' || p.state === 'charge' || (p.stunT > 0)) return false;
+    if (p.state === 'attack' && p.attackType === 'knife') return false;
+
+    var pack = S.Sprites.get('vagabond');
+    if (!pack || !pack.img) return false;
+
+    var action = 'idle';
+    var facing = S.Sprites.resolveFacing(p.face);
+    var dir = facing.dir;
+    var flipX = facing.flipX;
+    var phaseOrTime = p.walkT;
+
+    if (p.dead) {
+      action = 'death';
+      dir = 'down';
+      flipX = false;
+      phaseOrTime = { phase: 'progress', t: p.deathT, dur: 0.9 };
+    } else if (p.state === 'hurt') {
+      action = 'hit';
+      phaseOrTime = { phase: 'progress', t: p.t, dur: Math.max(0.05, p.hurtDur || 0.25) };
+    } else if (p.state === 'roll') {
+      action = 'roll';
+      phaseOrTime = { phase: 'progress', t: p.t, dur: 0.34 };
+    } else if (p.state === 'guard') {
+      action = 'block';
+      phaseOrTime = p.t;
+    } else if (p.state === 'attack' && p.attack) {
+      var atk = p.attack;
+      action = (p.attackType === 'heavy') ? 'attack_heavy' : 'attack_light';
+      if (p.t < atk.windup) {
+        phaseOrTime = { phase: 'windup', t: p.t, dur: atk.windup };
+      } else if (p.t <= atk.windup + atk.active) {
+        phaseOrTime = { phase: 'active', t: p.t - atk.windup, dur: atk.active };
+      } else {
+        phaseOrTime = { phase: 'recover', t: p.t - atk.windup - atk.active, dur: atk.recover };
+      }
+    } else {
+      var moving = (p.vx * p.vx + p.vy * p.vy) > 900;
+      action = moving ? 'run' : 'idle';
+      phaseOrTime = p.walkT;
+    }
+
+    var res = S.Sprites.resolveFrame('vagabond', action, dir, phaseOrTime);
+    if (!res || !res.frame) return false;
+
+    this.drawShadow(ctx, p.x, p.y, p.r);
+
+    /* 蓄力重击预警扇区 */
+    if (!p.dead && p.state === 'attack' && p.attackType === 'heavy' && p.attack && p.t < p.attack.windup) {
+      var pr = p.t / p.attack.windup;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.face);
+      ctx.fillStyle = 'rgba(255,204,126,' + (0.07 + pr * 0.16) + ')';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, p.attack.range, -p.attack.arc / 2, p.attack.arc / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,220,152,' + (0.2 + pr * 0.35) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    var f = res.frame;
+    var pivot = (pack.slices && pack.slices.pivot)
+      ? pack.slices.pivot
+      : { x: Math.round(pack.frameWidth / 2), y: pack.frameHeight - 3 };
+    var px = Math.round(p.x / 2) * 2;
+    var py = Math.round(p.y / 2) * 2;
+    var anchors = S.Sprites.resolveAnchor(pack, action, dir, res.frameInTag, flipX);
+    var hand = anchors ? anchors.hand : { x: pivot.x + 4, y: pivot.y - 8, z: 'front' };
+    var offhand = anchors ? anchors.offhand : { x: pivot.x - 4, y: pivot.y - 8, z: 'front' };
+
+    var swordPack = (!p.dead && !p.swordOut && p.state !== 'roll') ? S.Sprites.get('vagabond_sword') : null;
+    var shieldPack = (!p.dead && p.state !== 'roll') ? S.Sprites.get('vagabond_shield') : null;
+
+    var weaponAngle = p.aim + Math.sin(p.walkT * 2.6) * 0.05;
+    if (p.state === 'guard') {
+      weaponAngle = p.face + 0.42;
+    } else if (p.state === 'attack' && p.attack) {
+      var total = Math.max(0.01, p.attack.windup + p.attack.active + p.attack.recover);
+      var prog = S.clamp(p.t / total, 0, 1);
+      var swingArc = p.attack.arc || 2.0;
+      weaponAngle = p.face - swingArc * 0.55 + S.easeOut(S.clamp(prog * 1.35, 0, 1)) * swingArc * 1.1;
+    }
+
+    function drawAttachedWeapon(wPack, anchor, angle) {
+      if (!wPack || !wPack.img || !wPack.frames || !wPack.frames.length) return;
+      var wf = wPack.frames[0];
+      var wp = (wPack.slices && wPack.slices.pivot)
+        ? wPack.slices.pivot
+        : { x: Math.round(wf.w / 2), y: Math.round(wf.h / 2) };
+      var wx = px + (anchor.x - pivot.x) * 2;
+      var wy = py + (anchor.y - pivot.y) * 2;
+      ctx.save();
+      ctx.translate(wx, wy);
+      ctx.rotate(angle);
+      ctx.drawImage(wPack.img, wf.x, wf.y, wf.w, wf.h, -wp.x * 2, -wp.y * 2, wf.w * 2, wf.h * 2);
+      ctx.restore();
+    }
+
+    /* 后景武器/盾牌 */
+    if (shieldPack && offhand.z === 'behind') {
+      drawAttachedWeapon(shieldPack, offhand, p.state === 'guard' ? 0 : -0.15);
+    }
+    if (swordPack && hand.z === 'behind') {
+      drawAttachedWeapon(swordPack, hand, weaponAngle);
+    }
+
+    /* 身体精灵（支持水平镜像，与受击闪白） */
+    ctx.save();
+    if (p.state === 'roll' && p.invuln > 0) ctx.globalAlpha = 0.72;
+    ctx.translate(px, py);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(pack.img, f.x, f.y, f.w, f.h, -pivot.x * 2, -pivot.y * 2, f.w * 2, f.h * 2);
+    if (p.flash > 0 && pack.flashCanvas) {
+      ctx.globalAlpha = S.clamp(p.flash, 0, 1);
+      ctx.drawImage(pack.flashCanvas, f.x, f.y, f.w, f.h, -pivot.x * 2, -pivot.y * 2, f.w * 2, f.h * 2);
+    }
+    ctx.restore();
+
+    /* 前景武器/盾牌 */
+    if (shieldPack && offhand.z !== 'behind') {
+      drawAttachedWeapon(shieldPack, offhand, p.state === 'guard' ? 0 : -0.15);
+    }
+    if (swordPack && hand.z !== 'behind') {
+      drawAttachedWeapon(swordPack, hand, weaponAngle);
+    }
+
+    /* 弹反金光弧 */
+    if (p.state === 'guard' && p.parryT > 0) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.face);
+      ctx.scale(1.26, 1.26);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(255,238,184,0.85)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(14, 0, 22, -0.82, 0.82);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    return true;
+  },
+
   /* 玩家：按出身职业差异化渲染局内外观（流浪骑士 / 勇者 / 剑士 / 盗贼） */
-  drawPlayer: function (ctx, p, game) {
+  drawPlayer: function (ctx, p, game, opts) {
+    if (opts && opts.pixel && this.drawPlayerPixel(ctx, p, game)) return;
     var sc = 1.26;
     var hasCloud = !!(game && game.run && game.run.hasItem('cloud_sword'));
     var hasEnder = !!(game && game.run && game.run.equippedWeapon === 'ender_sword');
@@ -3599,8 +4233,135 @@ S.Renderer = {
     }
   },
 
+  drawEnemyPixel: function (ctx, e, opts) {
+    if (!e || e.type !== 'hollow') return false;
+    if (!S.Sprites || !S.Sprites.isReady || !S.Sprites.isReady()) return false;
+    var pack = S.Sprites.get('hollow_soldier');
+    if (!pack || !pack.img) return false;
+
+    var action = 'idle';
+    var facing = S.Sprites.resolveFacing(e.face);
+    var dir = facing.dir;
+    var flipX = facing.flipX;
+    var phaseOrTime = e.walkT;
+
+    if (e.dead) {
+      action = 'death';
+      dir = 'down';
+      flipX = false;
+      phaseOrTime = { phase: 'progress', t: e.deathT, dur: 0.9 };
+    } else if (e.state === 'stagger') {
+      action = 'stagger';
+      phaseOrTime = e.t;
+    } else if (e.state === 'windup') {
+      action = 'attack';
+      phaseOrTime = { phase: 'windup', t: e.t, dur: Math.max(0.05, e.windup || 0.46) };
+    } else if (e.state === 'strike') {
+      action = 'attack';
+      phaseOrTime = { phase: 'active', t: e.t, dur: 0.18 };
+    } else if (e.state === 'recover') {
+      action = 'attack';
+      var atkSpd = Math.max(0.4, (e.stats && e.stats.attackSpeed) || 1);
+      var recDur = Math.max(0.06, ((e.stats && e.stats.rec) || 0.42) / atkSpd);
+      phaseOrTime = { phase: 'recover', t: e.t, dur: recDur };
+    } else if (e.hitAnimT > 0) {
+      action = 'hit';
+      phaseOrTime = { phase: 'progress', t: 0.22 - e.hitAnimT, dur: 0.22 };
+    } else if (e.state === 'chase' && (e.vx * e.vx + e.vy * e.vy > 400)) {
+      action = 'run';
+      phaseOrTime = e.walkT;
+    }
+
+    var res = S.Sprites.resolveFrame('hollow_soldier', action, dir, phaseOrTime);
+    if (!res || !res.frame) return false;
+
+    this.drawShadow(ctx, e.x, e.y, e.r);
+
+    if (e.dead) {
+      var fade = Math.max(0, 1 - e.deathT / 1.5);
+      if (fade <= 0) return true;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      var df = res.frame;
+      var dp = (pack.slices && pack.slices.pivot)
+        ? pack.slices.pivot
+        : { x: Math.round(pack.frameWidth / 2), y: pack.frameHeight - 3 };
+      var dx = Math.round(e.x / 2) * 2;
+      var dy = Math.round(e.y / 2) * 2;
+      ctx.drawImage(pack.img, df.x, df.y, df.w, df.h, dx - dp.x * 2, dy - dp.y * 2, df.w * 2, df.h * 2);
+      ctx.restore();
+      return true;
+    }
+
+    /* 前摇警示 */
+    if (e.state === 'windup') {
+      var prog = S.clamp(e.t / e.windup, 0, 1);
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.rotate(e.face);
+      ctx.fillStyle = 'rgba(255,62,46,' + (0.05 + prog * 0.15) + ')';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, e.range * 1.05, -e.arc / 2, e.arc / 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,112,82,' + (0.24 + prog * 0.48) + ')';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    var f = res.frame;
+    var pivot = (pack.slices && pack.slices.pivot)
+      ? pack.slices.pivot
+      : { x: Math.round(pack.frameWidth / 2), y: pack.frameHeight - 3 };
+    var ex = Math.round(e.x / 2) * 2;
+    var ey = Math.round(e.y / 2) * 2;
+
+    ctx.save();
+    ctx.translate(ex, ey);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(pack.img, f.x, f.y, f.w, f.h, -pivot.x * 2, -pivot.y * 2, f.w * 2, f.h * 2);
+    if (e.flash > 0 && pack.flashCanvas) {
+      ctx.globalAlpha = S.clamp(e.flash, 0, 1);
+      ctx.drawImage(pack.flashCanvas, f.x, f.y, f.w, f.h, -pivot.x * 2, -pivot.y * 2, f.w * 2, f.h * 2);
+    }
+    ctx.restore();
+
+    if (e.state === 'stagger') {
+      ctx.strokeStyle = 'rgba(255,218,144,' + (0.45 + Math.sin(e.walkT * 8) * 0.35) + ')';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r + 9, 0, S.TAU);
+      ctx.stroke();
+    }
+
+    if (!(opts && opts.overlaySplit)) {
+      var inCurRoom = !!(S.Game && S.Game.currentRoom && e.room === S.Game.currentRoom);
+      var showBars = !e.dead && (inCurRoom || e.aggroed || e.barT > 0 || e.hp < e.hpMax || e.poise < e.poiseMax || e.state === 'stagger');
+      if (showBars) {
+        var barW = 60;
+        var bx0 = e.x - barW / 2;
+        var hpY = e.y - e.r - 24;
+        var poiseY = e.y - e.r - 15;
+        var poiseRatio = e.poiseMax > 0 ? e.poise / e.poiseMax : 0;
+        var staggerRem = e.state === 'stagger' ? S.clamp(1 - e.t / Math.max(0.01, e.staggerDur || 2), 0, 1) : 0;
+        this.drawHpBar(ctx, bx0, hpY, barW, 6, e.hp / e.hpMax, '#b5392f');
+        this.drawPoiseBar(ctx, bx0, poiseY, barW, 4, poiseRatio, {
+          staggered: e.state === 'stagger',
+          staggerRemain: staggerRem,
+          recovering: e.state !== 'stagger' && e.poise < e.poiseMax && e.poiseT <= 0,
+          time: e.walkT
+        });
+      }
+    }
+
+    return true;
+  },
+
   /* 敌人：亡者士兵 / 骨弓手 / 重甲亡者 精细重绘 */
-  drawEnemy: function (ctx, e) {
+  drawEnemy: function (ctx, e, opts) {
+    if (opts && opts.pixel && this.drawEnemyPixel(ctx, e, opts)) return;
     this.drawShadow(ctx, e.x, e.y, e.r);
     if (e.dead) {
       var fade = Math.max(0, 1 - e.deathT / 1.5);
@@ -3826,22 +4587,24 @@ S.Renderer = {
     ctx.restore();
 
     /* 头顶血条、韧性条与处决金环 */
-    var inCurRoom = !!(S.Game && S.Game.currentRoom && e.room === S.Game.currentRoom);
-    var showBars = !e.dead && (inCurRoom || e.aggroed || e.barT > 0 || e.hp < e.hpMax || e.poise < e.poiseMax || e.state === 'stagger');
-    if (showBars) {
-      var barW = e.type === 'elite' ? 72 : 60;
-      var bx0 = e.x - barW / 2;
-      var hpY = e.y - e.r - 24;
-      var poiseY = e.y - e.r - 15;
-      var poiseRatio = e.poiseMax > 0 ? e.poise / e.poiseMax : 0;
-      var staggerRem = e.state === 'stagger' ? S.clamp(1 - e.t / Math.max(0.01, e.staggerDur || 2), 0, 1) : 0;
-      this.drawHpBar(ctx, bx0, hpY, barW, 6, e.hp / e.hpMax, '#b5392f');
-      this.drawPoiseBar(ctx, bx0, poiseY, barW, 4, poiseRatio, {
-        staggered: e.state === 'stagger',
-        staggerRemain: staggerRem,
-        recovering: e.state !== 'stagger' && e.poise < e.poiseMax && e.poiseT <= 0,
-        time: e.walkT
-      });
+    if (!(opts && opts.overlaySplit)) {
+      var inCurRoom = !!(S.Game && S.Game.currentRoom && e.room === S.Game.currentRoom);
+      var showBars = !e.dead && (inCurRoom || e.aggroed || e.barT > 0 || e.hp < e.hpMax || e.poise < e.poiseMax || e.state === 'stagger');
+      if (showBars) {
+        var barW = e.type === 'elite' ? 72 : 60;
+        var bx0 = e.x - barW / 2;
+        var hpY = e.y - e.r - 24;
+        var poiseY = e.y - e.r - 15;
+        var poiseRatio = e.poiseMax > 0 ? e.poise / e.poiseMax : 0;
+        var staggerRem = e.state === 'stagger' ? S.clamp(1 - e.t / Math.max(0.01, e.staggerDur || 2), 0, 1) : 0;
+        this.drawHpBar(ctx, bx0, hpY, barW, 6, e.hp / e.hpMax, '#b5392f');
+        this.drawPoiseBar(ctx, bx0, poiseY, barW, 4, poiseRatio, {
+          staggered: e.state === 'stagger',
+          staggerRemain: staggerRem,
+          recovering: e.state !== 'stagger' && e.poise < e.poiseMax && e.poiseT <= 0,
+          time: e.walkT
+        });
+      }
     }
     if (e.state === 'stagger') {
       ctx.strokeStyle = 'rgba(255,218,144,' + (0.45 + Math.sin(e.walkT * 8) * 0.35) + ')';
@@ -3853,7 +4616,7 @@ S.Renderer = {
   },
 
   /* Boss：灰烬之王 · 余焰（薪王级多层重甲 + 熔火裂纹 + 锯齿王冠 + 螺旋巨剑） */
-  drawBoss: function (ctx, b) {
+  drawBoss: function (ctx, b, opts) {
     var sc = 1.24;
     this.drawShadow(ctx, b.x, b.y, b.r);
     if (b.dead) {
@@ -4047,7 +4810,7 @@ S.Renderer = {
       ctx.stroke();
     }
 
-    if (b.active && !b.dead && (b.barT > 0 || b.hp < b.hpMax || b.poise < b.poiseMax || b.state === 'stagger')) {
+    if (!(opts && opts.overlaySplit) && b.active && !b.dead && (b.barT > 0 || b.hp < b.hpMax || b.poise < b.poiseMax || b.state === 'stagger')) {
       var bPoiseRatio = b.poiseMax > 0 ? b.poise / b.poiseMax : 0;
       var bStaggerRem = b.state === 'stagger' ? S.clamp(1 - b.t / Math.max(0.01, b.staggerDur || 2.4), 0, 1) : 0;
       this.drawHpBar(ctx, b.x - 48, b.y - b.r - 28, 96, 6, b.hp / b.hpMax, '#b5392f');
@@ -4058,6 +4821,278 @@ S.Renderer = {
         time: b.walkT
       });
     }
+  },
+
+  /* ==================================================================
+   *  6B. 高清世界投影覆盖层（像素模式下在 1280×720 + DPR 空间绘制锐利中文与血条）
+   * ================================================================== */
+  drawWorldOverlay: function (ctx, game) {
+    var viewW = S.Camera.viewW || S.W;
+    var viewH = S.Camera.viewH || S.H;
+    var ox = (S.Camera.renderOx !== undefined) ? S.Camera.renderOx : S.Camera.ox;
+    var oy = (S.Camera.renderOy !== undefined) ? S.Camera.renderOy : S.Camera.oy;
+    var vpScale = S.W / viewW;
+    var font = S.UI_FONT || 'serif';
+    var i;
+
+    /* 1. 起始房间地板操作说明高清文字（与烘焙石板底板对齐） */
+    var sr = S.World.startRoom;
+    if (sr && sr.x1 >= ox - 60 && sr.x0 <= ox + viewW + 60 && sr.y1 >= oy - 60 && sr.y0 <= oy + viewH + 60) {
+      var guideLines = [
+        'WASD 移动 · 鼠标 瞄准',
+        '左键 轻击 · 右键 重击',
+        '空格 翻滚（无敌帧）',
+        'Shift 格挡 · 起手弹反',
+        'E 互动 / 处决',
+        'C / Tab 属性面板',
+        'Esc 暂停 · M 静音'
+      ];
+      var gLineH = 31;
+      var gsc = S.Camera.worldToScreen(sr.cx, sr.cy - 150);
+      ctx.save();
+      ctx.translate(gsc.x, gsc.y);
+      ctx.scale(vpScale, vpScale * 0.72);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '600 24px ' + font;
+      for (i = 0; i < guideLines.length; i++) {
+        var gy = (i - (guideLines.length - 1) / 2) * gLineH;
+        ctx.fillStyle = 'rgba(0,0,0,0.62)';
+        ctx.fillText(guideLines[i], 0, gy + 2.5);
+        ctx.fillStyle = 'rgba(224,212,184,0.86)';
+        ctx.fillText(guideLines[i], 0, gy);
+      }
+      ctx.strokeStyle = 'rgba(206,182,130,0.32)';
+      ctx.lineWidth = 1.5;
+      var gTop = -(guideLines.length / 2) * gLineH - 4;
+      var gBottom = (guideLines.length / 2) * gLineH + 4;
+      ctx.beginPath();
+      ctx.moveTo(-170, gTop); ctx.lineTo(170, gTop);
+      ctx.moveTo(-170, gBottom); ctx.lineTo(170, gBottom);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /* 2. 特殊房门牌 */
+    var camX0 = ox, camY0 = oy, camX1 = ox + viewW, camY1 = oy + viewH;
+    for (i = 0; i < S.World.rooms.length; i++) {
+      var room = S.World.rooms[i];
+      for (var j = 0; j < S.World.DIRS.length; j++) {
+        var d = S.World.DIRS[j];
+        if (!room.doors[d.k]) continue;
+        var nb = S.World.grid[S.World.key(room.gx + d.dx, room.gy + d.dy)];
+        if (!nb || nb.type === 'normal' || nb.type === 'start') continue;
+        var dg = S.World.doorRect(room, d.k);
+        var dcx = dg.x + dg.w / 2 - d.dx * 78;
+        var dcy = dg.y + dg.h / 2 - d.dy * 78;
+        if (dcx < camX0 - 130 || dcx > camX1 + 130 || dcy < camY0 - 80 || dcy > camY1 + 80) continue;
+
+        var dLabel, dColor, dGlow;
+        if (nb.type === 'treasure') {
+          dLabel = '宝箱房'; dColor = '#e6c778'; dGlow = 'rgba(226,196,110,0.24)';
+        } else if (nb.type === 'shop') {
+          dLabel = '商店'; dColor = '#8ed1a6'; dGlow = 'rgba(120,200,150,0.24)';
+        } else {
+          dLabel = '王座厅 · BOSS'; dColor = '#e8836c'; dGlow = 'rgba(220,90,70,0.26)';
+        }
+        var dsc = S.Camera.worldToScreen(dcx, dcy);
+        ctx.save();
+        ctx.font = '600 15px ' + font;
+        var dtw = ctx.measureText(dLabel).width;
+        var dbw = dtw + 30, dbh = 30;
+        var dbx = dsc.x - dbw / 2, dby = dsc.y - dbh / 2;
+        S.drawFiligreeFrame(ctx, dbx, dby, dbw, dbh, {
+          bg: 'rgba(6,8,12,0.80)', border: dColor, corner: dColor, diamond: 2.5, r: 5
+        });
+        ctx.fillStyle = dGlow;
+        ctx.fillRect(dbx + 3, dby + dbh - 5, dbw - 6, 3);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = dColor;
+        ctx.fillText(dLabel, dsc.x, dsc.y - 0.5);
+        ctx.restore();
+      }
+    }
+
+    /* 3. 传送门铭牌 */
+    if (game.portals && game.portals.length) {
+      var nearPt = game.nearestPortal ? game.nearestPortal() : null;
+      for (i = 0; i < game.portals.length; i++) {
+        var pt = game.portals[i];
+        var col = pt.color || ['#ffe8b8', '#e5a44c', 'rgba(220,130,40,0)'];
+        var isNear = nearPt === pt;
+        var psc = S.Camera.worldToScreen(pt.x, pt.y - 122);
+        ctx.save();
+        var title = pt.name;
+        var sub = pt.isSecret ? '秘境 · 可选' : (pt.isFinale ? '终焉之战' : pt.tag);
+        ctx.font = '600 16px ' + S.SERIF;
+        var ptw = Math.max(ctx.measureText(title).width, 84);
+        var pbw = ptw + 34, pbh = 44;
+        var pbx = psc.x - pbw / 2, pby = psc.y;
+        S.drawFiligreeFrame(ctx, pbx, pby, pbw, pbh, {
+          bg: isNear ? 'rgba(12,14,20,0.88)' : 'rgba(6,8,12,0.78)',
+          border: isNear ? col[0] : col[1],
+          corner: col[0],
+          diamond: isNear ? 3.5 : 2.5
+        });
+        ctx.textAlign = 'center';
+        ctx.font = '600 11px ' + font;
+        ctx.fillStyle = col[1];
+        ctx.fillText(sub, psc.x, pby + 15);
+        ctx.font = '600 16px ' + S.SERIF;
+        ctx.fillStyle = col[0];
+        ctx.fillText(title, psc.x, pby + 35);
+        ctx.restore();
+      }
+    }
+
+    /* 4. 初火祭坛铭牌 */
+    if (game.endingAltar) {
+      var ea = game.endingAltar;
+      var easc = S.Camera.worldToScreen(ea.x, ea.y - 134);
+      ctx.save();
+      var ebw = 152, ebh = 44;
+      S.drawFiligreeFrame(ctx, easc.x - ebw / 2, easc.y, ebw, ebh, {
+        bg: 'rgba(12,6,6,0.85)', border: 'rgba(255,186,104,0.75)', corner: '#ffe4a8', diamond: 3.5
+      });
+      ctx.textAlign = 'center';
+      ctx.font = '600 11px ' + font;
+      ctx.fillStyle = '#e89652';
+      ctx.fillText('传火 / 灭火', easc.x, easc.y + 15);
+      ctx.font = '600 17px ' + S.SERIF;
+      ctx.fillStyle = '#ffebd0';
+      ctx.fillText('初 始 之 火', easc.x, easc.y + 35);
+      ctx.restore();
+    }
+
+    /* 5. 赐福点铭牌 */
+    var bp = S.World && S.World.blessingPoint;
+    if (bp && bp.x >= ox - 160 && bp.x <= ox + viewW + 160 && bp.y >= oy - 200 && bp.y <= oy + viewH + 160) {
+      var nearBp = !!(game && typeof game.nearestBlessingPoint === 'function' && game.nearestBlessingPoint() === bp);
+      var bpsc = S.Camera.worldToScreen(bp.x, bp.y - 104);
+      ctx.save();
+      var bbw = 82, bbh = 26;
+      S.drawFiligreeFrame(ctx, bpsc.x - bbw / 2, bpsc.y, bbw, bbh, {
+        bg: nearBp ? 'rgba(18,14,10,0.86)' : 'rgba(8,8,12,0.74)',
+        border: nearBp ? 'rgba(255,222,138,0.86)' : 'rgba(226,188,108,0.52)',
+        corner: nearBp ? '#fff0be' : '#e6c278',
+        diamond: nearBp ? 2.8 : 2.0,
+        r: 5
+      });
+      ctx.textAlign = 'center';
+      ctx.font = '600 14px ' + S.SERIF;
+      ctx.fillStyle = nearBp ? '#fff2c8' : '#edd59c';
+      ctx.fillText('赐 福', bpsc.x, bpsc.y + 18);
+      ctx.restore();
+    }
+
+    /* 6. 敌人 / Boss 头顶血条与韧性条 */
+    for (i = 0; i < game.enemies.length; i++) {
+      var e = game.enemies[i];
+      if (!e || e.dead) continue;
+      var inCurRoom = !!(game.currentRoom && e.room === game.currentRoom);
+      var showBars = inCurRoom || e.aggroed || e.barT > 0 || e.hp < e.hpMax || e.poise < e.poiseMax || e.state === 'stagger';
+      if (showBars) {
+        var barW = e.type === 'elite' ? 72 : 60;
+        var esc = S.Camera.worldToScreen(e.x, e.y - e.r);
+        var bx0 = esc.x - barW / 2;
+        var hpY = esc.y - 24;
+        var poiseY = esc.y - 15;
+        var poiseRatio = e.poiseMax > 0 ? e.poise / e.poiseMax : 0;
+        var staggerRem = e.state === 'stagger' ? S.clamp(1 - e.t / Math.max(0.01, e.staggerDur || 2), 0, 1) : 0;
+        this.drawHpBar(ctx, bx0, hpY, barW, 6, e.hp / e.hpMax, '#b5392f');
+        this.drawPoiseBar(ctx, bx0, poiseY, barW, 4, poiseRatio, {
+          staggered: e.state === 'stagger',
+          staggerRemain: staggerRem,
+          recovering: e.state !== 'stagger' && e.poise < e.poiseMax && e.poiseT <= 0,
+          time: e.walkT
+        });
+      }
+      if (e.charge) {
+        var csc = S.Camera.worldToScreen(e.x, e.y - e.r - 26);
+        var posE = e.charge > 0;
+        ctx.save();
+        ctx.font = '700 15px ' + font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = posE ? 'rgba(255,150,120,0.95)' : 'rgba(150,200,255,0.95)';
+        ctx.fillText(posE ? '+' : '−', csc.x, csc.y + 1);
+        ctx.restore();
+      }
+    }
+
+    var b = game.boss;
+    if (b && !b.dead && !b.members) {
+      if (b.active && (b.barT > 0 || b.hp < b.hpMax || b.poise < b.poiseMax || b.state === 'stagger')) {
+        var bsc = S.Camera.worldToScreen(b.x, b.y - b.r);
+        var bPoiseRatio = b.poiseMax > 0 ? b.poise / b.poiseMax : 0;
+        var bStaggerRem = b.state === 'stagger' ? S.clamp(1 - b.t / Math.max(0.01, b.staggerDur || 2.4), 0, 1) : 0;
+        this.drawHpBar(ctx, bsc.x - 48, bsc.y - 28, 96, 6, b.hp / b.hpMax, '#b5392f');
+        this.drawPoiseBar(ctx, bsc.x - 48, bsc.y - 19, 96, 4, bPoiseRatio, {
+          staggered: b.state === 'stagger',
+          staggerRemain: bStaggerRem,
+          recovering: b.state !== 'stagger' && b.poise < b.poiseMax && b.poiseT <= 0,
+          time: b.walkT
+        });
+      }
+      if (b.charge) {
+        var bcsc = S.Camera.worldToScreen(b.x, b.y - b.r - 26);
+        ctx.save();
+        ctx.font = '700 15px ' + font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = b.charge > 0 ? 'rgba(255,150,120,0.95)' : 'rgba(150,200,255,0.95)';
+        ctx.fillText(b.charge > 0 ? '+' : '−', bcsc.x, bcsc.y + 1);
+        ctx.restore();
+      }
+    }
+
+    /* 7. 玩家 / 剑 电荷符号 */
+    var p = game.player;
+    if (p) {
+      if (p.charge) {
+        var pcsc = S.Camera.worldToScreen(p.x, p.y - p.r - 34 + Math.sin(game.time * 3) * 2);
+        ctx.save();
+        ctx.font = '700 14px ' + font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = p.charge.polarity > 0 ? 'rgba(255,170,110,0.95)' : 'rgba(150,215,255,0.95)';
+        ctx.fillText(p.charge.polarity > 0 ? '+' : '−', pcsc.x, pcsc.y + 1);
+        ctx.restore();
+      }
+      if (p.swordOut && p.swordCharge) {
+        var scsc = S.Camera.worldToScreen(p.swordX, p.swordY - 30);
+        ctx.save();
+        ctx.font = '700 14px ' + font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = p.swordCharge.polarity > 0 ? 'rgba(255,170,110,0.95)' : 'rgba(150,215,255,0.95)';
+        ctx.fillText(p.swordCharge.polarity > 0 ? '+' : '−', scsc.x, scsc.y + 1);
+        ctx.restore();
+      }
+    }
+
+    /* 8. 高清飘字 */
+    if (game.floaters && game.floaters.length) {
+      ctx.save();
+      ctx.font = '600 15px ' + font;
+      ctx.textAlign = 'center';
+      for (i = 0; i < game.floaters.length; i++) {
+        var f = game.floaters[i];
+        var fa = Math.min(1, f.t / 0.15) * Math.min(1, (1.1 - f.t) / 0.4);
+        if (fa <= 0) continue;
+        var fsc = S.Camera.worldToScreen(f.x, f.y);
+        ctx.globalAlpha = fa;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillText(f.text, fsc.x + 1, fsc.y + 1);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, fsc.x, fsc.y);
+      }
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
   },
 
   drawProjectile: function (ctx, pr) {

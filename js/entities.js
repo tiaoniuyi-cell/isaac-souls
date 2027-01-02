@@ -1062,8 +1062,8 @@ S.Player = class Player {
     S.Game.onPlayerDeath();
   }
 
-  draw(ctx) {
-    if (S.Renderer) S.Renderer.drawPlayer(ctx, this, S.Game);
+  draw(ctx, opts) {
+    if (S.Renderer) S.Renderer.drawPlayer(ctx, this, S.Game, opts);
   }
 };
 
@@ -1073,6 +1073,7 @@ S.Player = class Player {
 S.ENEMY_STATS = {
   hollow: {
     name: '亡者士兵',
+    sprite: 'hollow_soldier',
     maxHp: 65, r: 19, moveSpeed: 124,
     maxStamina: 60, staminaRegen: 20, staminaCost: 16,
     attackSpeed: 1.0, attackDistance: 76, attackRange: 2.1, sectorArea: 6065,
@@ -1157,6 +1158,7 @@ S.Enemy = class Enemy {
     this.dead = false;
     this.deathT = 0;
     this.flash = 0;
+    this.hitAnimT = 0;
     this.barT = 0;
     this.staggerDur = 2.0;
     this.vx = 0;
@@ -1189,6 +1191,7 @@ S.Enemy = class Enemy {
     this.dead = false;
     this.deathT = 0;
     this.flash = 0;
+    this.hitAnimT = 0;
     this.barT = 0;
     this.vx = 0; this.vy = 0;
     this.aggroed = false;
@@ -1208,6 +1211,7 @@ S.Enemy = class Enemy {
     this.cool -= dt;
     this.stDelay = Math.max(0, this.stDelay - dt);
     this.flash = Math.max(0, this.flash - dt * 5);
+    this.hitAnimT = Math.max(0, (this.hitAnimT || 0) - dt);
     this.barT = Math.max(0, this.barT - dt);
 
     if (this.stDelay <= 0 && this.state !== 'windup' && this.state !== 'strike') {
@@ -1383,6 +1387,7 @@ S.Enemy = class Enemy {
     }
     this.hp -= dmg;
     this.flash = 1;
+    this.hitAnimT = 0.22;
     this.barT = 5;
     this.poise = Math.max(0, this.poise - poiseDmg);
     this.poiseT = 3;
@@ -1447,8 +1452,8 @@ S.Enemy = class Enemy {
     g.onEnemyKilled(this);
   }
 
-  draw(ctx) {
-    if (S.Renderer) S.Renderer.drawEnemy(ctx, this);
+  draw(ctx, opts) {
+    if (S.Renderer) S.Renderer.drawEnemy(ctx, this, opts);
   }
 };
 
@@ -1498,6 +1503,7 @@ S.Boss = class Boss {
     this.dead = false;
     this.deathT = 0;
     this.flash = 0;
+    this.hitAnimT = 0;
     this.barT = 0;
     this.phase = 1;
     this.active = false;
@@ -1535,6 +1541,7 @@ S.Boss = class Boss {
     this.dead = false;
     this.deathT = 0;
     this.flash = 0;
+    this.hitAnimT = 0;
     this.barT = 0;
     this.phase = 1;
     this.active = false;
@@ -1976,8 +1983,8 @@ S.Boss = class Boss {
     g.onBossKilled(this);
   }
 
-  draw(ctx) {
-    if (S.Renderer) S.Renderer.drawBoss(ctx, this);
+  draw(ctx, opts) {
+    if (S.Renderer) S.Renderer.drawBoss(ctx, this, opts);
   }
 };
 

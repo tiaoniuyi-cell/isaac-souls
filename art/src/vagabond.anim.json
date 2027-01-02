@@ -1,0 +1,184 @@
+{
+  "id": "vagabond",
+  "type": "character",
+  "frameWidth": 24,
+  "frameHeight": 32,
+  "sideDefaultFacing": "right",
+  "palette": "art/palette/lothric.json",
+  "slices": {
+    "pivot": { "x": 0, "y": 0, "width": 24, "height": 32, "pivot": { "x": 12, "y": 29 } },
+    "hand": { "x": 16, "y": 21, "width": 1, "height": 1, "pivot": { "x": 0, "y": 0 } }
+  },
+  "tags": {
+    "idle": { "loop": true },
+    "run": { "loop": true },
+    "attack_light": {
+      "loop": false,
+      "strikeFrame": 2,
+      "events": [{ "frame": 2, "name": "strike" }]
+    },
+    "attack_heavy": {
+      "loop": false,
+      "strikeFrame": 3,
+      "events": [{ "frame": 3, "name": "strike" }]
+    },
+    "roll": { "loop": false },
+    "block": { "loop": true },
+    "hit": { "loop": false },
+    "death": { "loop": false, "directions": ["down"] }
+  },
+  "anchors": {
+    "idle": {
+      "down": {
+        "hand": { "x": 17, "y": 20, "z": "front" },
+        "offhand": { "x": 6, "y": 20, "z": "front" }
+      },
+      "up": {
+        "hand": { "x": 17, "y": 20, "z": "behind" },
+        "offhand": { "x": 6, "y": 20, "z": "behind" }
+      },
+      "side": {
+        "hand": { "x": 15, "y": 20, "z": "front" },
+        "offhand": { "x": 12, "y": 20, "z": "behind" }
+      }
+    },
+    "run": {
+      "down": {
+        "frames": [
+          { "hand": { "x": 18, "y": 20, "z": "front" }, "offhand": { "x": 5, "y": 16, "z": "front" } },
+          { "hand": { "x": 18, "y": 18, "z": "front" }, "offhand": { "x": 5, "y": 17, "z": "front" } },
+          { "hand": { "x": 17, "y": 19, "z": "front" }, "offhand": { "x": 6, "y": 19, "z": "front" } },
+          { "hand": { "x": 17, "y": 16, "z": "front" }, "offhand": { "x": 6, "y": 20, "z": "front" } },
+          { "hand": { "x": 18, "y": 18, "z": "front" }, "offhand": { "x": 5, "y": 19, "z": "front" } },
+          { "hand": { "x": 17, "y": 19, "z": "front" }, "offhand": { "x": 6, "y": 19, "z": "front" } }
+        ]
+      },
+      "up": {
+        "frames": [
+          { "hand": { "x": 18, "y": 20, "z": "behind" }, "offhand": { "x": 5, "y": 16, "z": "behind" } },
+          { "hand": { "x": 18, "y": 19, "z": "behind" }, "offhand": { "x": 5, "y": 17, "z": "behind" } },
+          { "hand": { "x": 17, "y": 19, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } },
+          { "hand": { "x": 17, "y": 16, "z": "behind" }, "offhand": { "x": 6, "y": 20, "z": "behind" } },
+          { "hand": { "x": 18, "y": 18, "z": "behind" }, "offhand": { "x": 5, "y": 19, "z": "behind" } },
+          { "hand": { "x": 18, "y": 19, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } }
+        ]
+      },
+      "side": {
+        "frames": [
+          { "hand": { "x": 14, "y": 20, "z": "front" }, "offhand": { "x": 12, "y": 20, "z": "behind" } },
+          { "hand": { "x": 14, "y": 20, "z": "front" }, "offhand": { "x": 12, "y": 20, "z": "behind" } },
+          { "hand": { "x": 15, "y": 20, "z": "front" }, "offhand": { "x": 12, "y": 20, "z": "behind" } },
+          { "hand": { "x": 16, "y": 17, "z": "front" }, "offhand": { "x": 13, "y": 19, "z": "behind" } },
+          { "hand": { "x": 16, "y": 18, "z": "front" }, "offhand": { "x": 13, "y": 19, "z": "behind" } },
+          { "hand": { "x": 15, "y": 20, "z": "front" }, "offhand": { "x": 12, "y": 20, "z": "behind" } }
+        ]
+      }
+    },
+    "attack_light": {
+      "down": {
+        "frames": [
+          { "hand": { "x": 21, "y": 16, "z": "front" }, "offhand": { "x": 6, "y": 19, "z": "front" } },
+          { "hand": { "x": 21, "y": 14, "z": "front" }, "offhand": { "x": 6, "y": 19, "z": "front" } },
+          { "hand": { "x": 13, "y": 22, "z": "front" }, "offhand": { "x": 4, "y": 17, "z": "front" } },
+          { "hand": { "x": 16, "y": 20, "z": "front" }, "offhand": { "x": 5, "y": 20, "z": "front" } }
+        ]
+      },
+      "up": {
+        "frames": [
+          { "hand": { "x": 21, "y": 16, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } },
+          { "hand": { "x": 21, "y": 14, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } },
+          { "hand": { "x": 14, "y": 15, "z": "behind" }, "offhand": { "x": 5, "y": 18, "z": "behind" } },
+          { "hand": { "x": 16, "y": 19, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } }
+        ]
+      },
+      "side": {
+        "frames": [
+          { "hand": { "x": 11, "y": 18, "z": "behind" }, "offhand": { "x": 12, "y": 19, "z": "behind" } },
+          { "hand": { "x": 10, "y": 17, "z": "behind" }, "offhand": { "x": 12, "y": 19, "z": "behind" } },
+          { "hand": { "x": 19, "y": 17, "z": "front" },  "offhand": { "x": 11, "y": 19, "z": "behind" } },
+          { "hand": { "x": 15, "y": 20, "z": "front" },  "offhand": { "x": 12, "y": 20, "z": "behind" } }
+        ]
+      }
+    },
+    "attack_heavy": {
+      "down": {
+        "frames": [
+          { "hand": { "x": 21, "y": 14, "z": "front" },  "offhand": { "x": 6, "y": 19, "z": "front" } },
+          { "hand": { "x": 20, "y": 11, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "front" } },
+          { "hand": { "x": 20, "y": 10, "z": "behind" }, "offhand": { "x": 6, "y": 20, "z": "front" } },
+          { "hand": { "x": 13, "y": 23, "z": "front" },  "offhand": { "x": 4, "y": 18, "z": "front" } },
+          { "hand": { "x": 16, "y": 20, "z": "front" },  "offhand": { "x": 6, "y": 20, "z": "front" } },
+          { "hand": { "x": 17, "y": 20, "z": "front" },  "offhand": { "x": 6, "y": 20, "z": "front" } }
+        ]
+      },
+      "up": {
+        "frames": [
+          { "hand": { "x": 21, "y": 14, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } },
+          { "hand": { "x": 20, "y": 11, "z": "behind" }, "offhand": { "x": 6, "y": 19, "z": "behind" } },
+          { "hand": { "x": 20, "y": 10, "z": "behind" }, "offhand": { "x": 6, "y": 20, "z": "behind" } },
+          { "hand": { "x": 14, "y": 14, "z": "behind" }, "offhand": { "x": 5, "y": 18, "z": "behind" } },
+          { "hand": { "x": 16, "y": 19, "z": "behind" }, "offhand": { "x": 5, "y": 18, "z": "behind" } },
+          { "hand": { "x": 17, "y": 20, "z": "behind" }, "offhand": { "x": 6, "y": 20, "z": "behind" } }
+        ]
+      },
+      "side": {
+        "frames": [
+          { "hand": { "x": 11, "y": 18, "z": "behind" }, "offhand": { "x": 12, "y": 19, "z": "behind" } },
+          { "hand": { "x": 5,  "y": 11, "z": "behind" }, "offhand": { "x": 12, "y": 19, "z": "behind" } },
+          { "hand": { "x": 4,  "y": 10, "z": "behind" }, "offhand": { "x": 11, "y": 20, "z": "behind" } },
+          { "hand": { "x": 19, "y": 19, "z": "front" },  "offhand": { "x": 11, "y": 20, "z": "behind" } },
+          { "hand": { "x": 17, "y": 23, "z": "front" },  "offhand": { "x": 12, "y": 20, "z": "behind" } },
+          { "hand": { "x": 15, "y": 20, "z": "front" },  "offhand": { "x": 12, "y": 20, "z": "behind" } }
+        ]
+      }
+    },
+    "block": {
+      "down": {
+        "frames": [
+          { "hand": { "x": 18, "y": 20, "z": "front" }, "offhand": { "x": 9, "y": 20, "z": "front" } },
+          { "hand": { "x": 18, "y": 20, "z": "front" }, "offhand": { "x": 9, "y": 21, "z": "front" } }
+        ]
+      },
+      "up": {
+        "frames": [
+          { "hand": { "x": 17, "y": 19, "z": "behind" }, "offhand": { "x": 7, "y": 17, "z": "behind" } },
+          { "hand": { "x": 17, "y": 20, "z": "behind" }, "offhand": { "x": 7, "y": 18, "z": "behind" } }
+        ]
+      },
+      "side": {
+        "frames": [
+          { "hand": { "x": 13, "y": 20, "z": "behind" }, "offhand": { "x": 16, "y": 19, "z": "front" } },
+          { "hand": { "x": 13, "y": 21, "z": "behind" }, "offhand": { "x": 16, "y": 20, "z": "front" } }
+        ]
+      }
+    },
+    "hit": {
+      "down": {
+        "frames": [
+          { "hand": { "x": 19, "y": 14, "z": "front" }, "offhand": { "x": 5, "y": 14, "z": "front" } },
+          { "hand": { "x": 17, "y": 20, "z": "front" }, "offhand": { "x": 6, "y": 20, "z": "front" } }
+        ]
+      },
+      "up": {
+        "frames": [
+          { "hand": { "x": 19, "y": 14, "z": "behind" }, "offhand": { "x": 5, "y": 14, "z": "behind" } },
+          { "hand": { "x": 17, "y": 20, "z": "behind" }, "offhand": { "x": 6, "y": 20, "z": "behind" } }
+        ]
+      },
+      "side": {
+        "frames": [
+          { "hand": { "x": 14, "y": 20, "z": "front" }, "offhand": { "x": 11, "y": 20, "z": "behind" } },
+          { "hand": { "x": 15, "y": 20, "z": "front" }, "offhand": { "x": 12, "y": 20, "z": "behind" } }
+        ]
+      }
+    },
+    "roll": {
+      "down":  { "hand": { "x": 15, "y": 20, "z": "front" },  "offhand": { "x": 8, "y": 20, "z": "front" } },
+      "up":    { "hand": { "x": 15, "y": 20, "z": "behind" }, "offhand": { "x": 8, "y": 20, "z": "behind" } },
+      "side":  { "hand": { "x": 14, "y": 20, "z": "front" },  "offhand": { "x": 11, "y": 20, "z": "behind" } }
+    },
+    "death": {
+      "down": { "hand": { "x": 16, "y": 25, "z": "front" }, "offhand": { "x": 9, "y": 25, "z": "front" } }
+    }
+  }
+}

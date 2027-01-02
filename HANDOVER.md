@@ -1,37 +1,39 @@
 # 《灰烬余火 · Ashes Remain》开发交接文档
 
-> **当前版本**：`v0.7.0`（`2027-01-01` · `Thunder & Lightning`）  
-> **更新日期**：`2027-01-01`  
+> **当前版本**：`v0.8.0`（`2027-01-02` · `Pixel Wall Sample`）  
+> **更新日期**：`2027-01-02`  
 > **项目定位**：类以撒（房间制随机地牢 / 分支路线 / 通用道具池）× 类魂（体力管理 / 弹反 / 削韧 / 处决 / 赐福升级 / 采血瓶 / 传火与灭火终局）的 2D 斜俯视动作肉鸽  
-> **技术栈**：纯离线 HTML5 Canvas 2D（逻辑 `1280×720` + DPR 自适应物理画布）+ 原生 JS **11 模块严格单向依赖架构**（全局命名空间 `window.S`，零构建工具、100% 兼容双击 `file://` 打开 `index.html`）  
-> **底层契约**：`docs/ARCHITECTURE_v0.4.md`（v0.4.0 通用道具框架契约）、`docs/ARCHITECTURE_v0.5.md`（v0.5.0 赐福升级、难度缩放钩子与消耗品栏契约）  
+> **技术栈**：纯离线 HTML5 Canvas 2D（游戏世界像素画布 + `1280×720` DPR 高清 UI 与覆盖层）+ 原生 JS **13 模块严格单向依赖架构**（全局命名空间 `window.S`，零构建工具、零 npm 依赖、100% 兼容双击 `file://` 打开 `index.html`）  
+> **底层契约**：`docs/ARCHITECTURE_v0.4.md`（v0.4.0 通用道具框架契约）、`docs/ARCHITECTURE_v0.5.md`（v0.5.0 赐福升级、难度缩放钩子与消耗品栏契约）、`docs/ART_SPEC.md`（v0.8.0 像素美术规格与资产管线规范）、`docs/ARCHITECTURE_v0.8.md`（v0.8.0 13 模块像素管线与运行时接口）  
 > **版本日志**：完整逐版本记录与发版 4 步流程（含每版本必发 GitHub Release 规范）见 `CHANGELOG.md`（单一版本源在 `js/core.js` 顶部）  
-> **远端仓库**：GitHub `tiaoniuyi-cell/isaac-souls`（`main` 分支，远端含 `v0.2.0.rar` 历史归档包，同步时须保留；每次版本推送后须同步创建对应 `vX.Y.Z` Release）；本地目录未初始化 `.git`（无本地 `git.exe`）。
+> **远端仓库**：GitHub `tiaoniuyi-cell/isaac-souls`（`main` 分支，远端含 `v0.2.0.rar` 历史归档包，同步时须保留；每次正式版本推送后须同步创建对应 `vX.Y.Z` Release）；本地目录未初始化 `.git`（无本地 `git.exe`）。
 
 ---
 
-## 1. v0.4.0 ~ v0.5.0 底层框架与赐福/消耗品总览
+## 1. v0.4.0 ~ v0.8.0 底层框架、赐福消耗品与像素渲染总览
 
-> 底层硬性约束：在不升级、不持有消耗品与遗物、装备默认武器 `'default_blade'` 且 `S.Difficulty` 默认返回 `1` 时，4 个出身的 20 项衍生数值、攻击参数、敌人与 Boss 数值及掉魂必须与 `v0.3.3` / `v0.4.0` 保持 **100% 零回归一致**。
+> 底层硬性约束：在不升级、不持有消耗品与遗物、装备默认武器 `'default_blade'` 且 `S.Difficulty` 默认返回 `1` 时，4 个出身的 20 项衍生数值、攻击参数、敌人与 Boss 数值及掉魂必须与 `v0.3.3` / `v0.4.0` 保持 **100% 零回归一致**；像素化改造与可配置可视区域同样不得改动任何玩法数值、碰撞几何与战斗手感。
 
-### 1.1 11 模块架构与严格加载顺序
+### 1.1 13 模块架构与严格加载顺序
 `index.html`、`_test/shot.html`、`_test/diag.html` 与 `_test/smoke.cjs` 统一按以下固定单向依赖顺序加载：
 
 ```
-1.  js/core.js       版本号（0.5.0 / 2027-01-01 / Blessing & Flask）/ S.RNG 种子流 / 数学颜色 / S.Audio / S.fx / S.Camera / S.Input（含 wheelDelta）/ S.ATTRIBUTES / S.Stats / S.CLASSES
-2.  js/content.js    S.ConsumableConfig / 内容注册表（S.Content）/ 加权道具池（S.Pools）/ 预设条目（default_blade / cloud_sword / debug_ember_orb / blood_vial / debug_stamina_tonic）
+1.  js/core.js       版本号（0.8.0 / 2027-01-02 / Pixel Wall Sample）/ S.RNG 种子流 / 数学颜色 / S.Audio / S.fx / S.Camera（含三档视口与双向反投影）/ S.Input（含 wheelDelta 与 aimAngle）/ S.ATTRIBUTES / S.Stats / S.CLASSES（含可选 sprite）
+2.  js/content.js    S.ConsumableConfig / 内容注册表（S.Content，含可选 sprite 字段）/ 加权道具池（S.Pools）/ 预设条目（default_blade / cloud_sword / ender_sword / coulomb_law / debug_ember_orb / blood_vial / debug_stamina_tonic）
 3.  js/effects.js    数值修正管线（S.Mods）/ 事件总线（S.Events，19 个核心事件 + beforePlayerHurt）/ 局状态托管与序列化（S.Run，含 spendSouls 与消耗品槽位管理）
-4.  js/blessing.js   赐福升级系统（S.Blessing）与跨层难度缩放钩子（S.Difficulty）（v0.5.0 新增）
+4.  js/blessing.js   赐福升级系统（S.Blessing）与跨层难度缩放钩子（S.Difficulty）
 5.  js/biomes.js     S.Biomes（9 大魂系/艾尔登法环区域配置与分支路线）
 6.  js/world.js      S.World（纯地形拓扑、碰撞、通用道具台座、商店中央赐福点 blessingPoint）
-7.  js/renderer.js   S.Renderer（2.5D 建筑、HiDPI 预烘焙地板、出身立绘、通用道具台座、艾尔登法环风格金色赐福光柱与韧性条）
-8.  js/entities.js   S.ATTACKS / S.Player（recalcStats 生命精力按比例缩放、use_item 状态机、KeyQ/KeyR） / S.ENEMY_STATS / S.Enemy / S.Boss（接入 S.Difficulty） / S.Projectile / S.Hazard
-9.  js/hud.js        S.HUD（血条/精力/[Q] 主动槽位/左下角消耗品栏/赐福升级面板/状态面板等级与道具加成/顶部消息动态游标修复/双结局界面）
-10. js/game.js       S.Game（主循环、blessingOpen 冻结态、消耗品 KeyF/滚轮切换、S.Run 托管与兼容代理、掉魂接入 S.Difficulty）
-11. js/debug.js      S.Debug（反引号 ` 开关调试菜单、排版修复、S.Debug.levelUp / resetLevel 及控制台 API）
+7.  js/assets.js     S.ASSETS（自动生成的离线 base64 图集与精灵元数据，严禁手改！v0.8.0 新增）
+8.  js/sprites.js    S.Sprites（精灵预加载、四方向解析、strikeFrame 玩法阶段映射播放器、纯白闪白与换色离屏缓存、anchors 手部挂点解析，v0.8.0 新增）
+9.  js/renderer.js   S.Renderer（像素画布两段式锐利缩放、斜 45° 墙体/雾门 Y 排序、drawWorldOverlay 高清投影覆盖层、2.5D 矢量后备、出身立绘、金色赐福光柱与韧性条）
+10. js/entities.js   S.ATTACKS / S.Player（recalcStats 按比例缩放、use_item 状态机、KeyQ/KeyR）/ S.ENEMY_STATS（hollow 关联 sprite）/ S.Enemy / S.Boss / S.BossDuo / S.Projectile / S.Hazard
+11. js/hud.js        S.HUD（血条/精力/[Q] 主动槽位/左下角消耗品栏/赐福升级界面/状态面板等级与道具加成/双 Boss 血条/双结局界面）
+12. js/game.js       S.Game（主循环、F2 像素/矢量切换、VIEWPORTS 三档可视区域、S.Sprites.preload 启动门禁、blessingOpen 冻结态、S.Run 托管与兼容代理）
+13. js/debug.js      S.Debug（反引号 ` 开关调试菜单、像素/矢量与 512/576/640 视口快捷切换、S.Debug.levelUp / resetLevel / renderMode / viewport 及控制台 API）
 ```
 
-> **三模块审计兼容守卫**：`_test/map_audit.cjs` 仅加载 `core.js → biomes.js → world.js` 三模块审计纯地形与碰撞拓扑。因此 `js/world.js` 在调用 `S.Pools` 前保持存在性守卫（`if (S.Pools && S.Pools.draw)`），且不无守卫地强依赖 `S.Blessing` / `S.Difficulty`。
+> **三模块审计兼容守卫**：`_test/map_audit.cjs` 仅加载 `core.js → biomes.js → world.js` 三模块审计纯地形与碰撞拓扑。因此 `js/world.js` 在调用 `S.Pools` 前保持存在性守卫（`if (S.Pools && S.Pools.draw)`），且不无守卫地强依赖 `S.Blessing` / `S.Difficulty` / `S.Sprites`。
 
 ### 1.2 种子流随机数系统：`S.RNG`（`js/core.js`）
 - **算法**：基于 FNV-1a 32 位哈希 + Murmur3 Avalanche 混淆与 `S.mulberry32(uint32)` 派生命名随机流。
@@ -133,7 +135,33 @@
   - `S.Debug.tp(roomType)`（解封雾门并传送至 `'boss'|'shop'|'treasure'|'start'`，同步快照摄像机）
   - `S.Debug.clearRoom()`（清空当前房间敌人含 Boss 房兼容，解除雾门并返回 `{ enemies, boss }`）
   - `S.Debug.seed(n?)`（省略返回当前种子；传入种子则以当前出身重开新局）
+  - `S.Debug.renderMode(m?)`（`v0.8.0`：省略返回当前渲染模式；传入 `'pixel'` / `'vector'` 切换并同步 `S.Game`）
+  - `S.Debug.viewport(v?)`（`v0.8.0`：省略返回当前可视区域配置；传入 `'512x288'` / `'576x324'` / `'640x360'` 切换视口）
   - `S.Debug.mods(stat?)` / `S.Debug.listContent(kind?)`
+
+### 1.8 像素画风与资产管线规范（`v0.8.0` 新增，必读）
+
+> **强制项目铁律**：**今后新增任何可见实体，必须同时提供精灵图和矢量后备，或明确标注暂用矢量**。
+
+1. **标准美术生产与打包流（严禁跳过或反向手改）**：
+   ```
+   Aseprite MCP 绘制与动画标注（art/src/<id>.aseprite + <id>.anim.json）
+       │  export_spritesheet（horizontal/rows, padding:0, scale:1, trim:false, json-hash, list_tags:true）
+       ▼
+   导出图集（art/export/<id>.png + <id>.json）
+       │  1) 校验：node tools/check_assets.cjs
+       │  2) 打包：node tools/build_assets.cjs
+       ▼
+   离线内嵌图集 js/assets.js（base64 data URI，兼容双击 file:// 直接运行，文件头标注「自动生成，请勿手改」）
+   ```
+   - **严禁手改 `js/assets.js`**：所有改动必须回到 `art/src/` 经 Aseprite MCP 导出后重新执行 `node tools/build_assets.cjs`。
+   - **零 npm 依赖与禁止程序化替代**：`tools/build_assets.cjs` 与 `tools/check_assets.cjs` 仅允许使用 Node.js 内置模块（`fs`、`path`、`zlib`）；所有正式精灵必须经 Aseprite MCP 绘制，严禁以程序脚本生成 PNG 替代美术。
+   - **`art/ref/` 绝对排除规则**：`art/ref/`（含 `characters/`、`enemies/`、`biomes/lothric/` 与 `REFERENCES.md`）**仅作团队内部视觉参考与像素化分析使用**；`tools/build_assets.cjs` **严禁读取或打包 `art/ref/`**，且 **`art/ref/` 严禁上传至 GitHub 仓库或纳入任何游戏发行包**。
+   - **像素与色板红线**：`1 美术像素 = 2 逻辑单位`；全精灵颜色须落在 `art/palette/master.json`（47 色）与对应区域子色板（如 `art/palette/lothric.json`，46 色，`master.json` 严格子集）内；`< 32px` 角色/武器禁用抖动与抗锯齿，透明通道须严格二值（`0` 或 `255`）；导出前须隐藏/删除参考图层。
+2. **当前像素小样覆盖范围与矢量后备**：
+   - **已像素化（`v0.8.0` 小样）**：洛斯里克高墙 `lothric_tiles`（`20×20` 地板/墙顶/墙面/墙角/柱头/门槛/4 帧雾门/4 帧火把/阴影）、`crate`（`20×20` 测试物件）、通用人形素体 `humanoid_base` + 流浪骑士 `vagabond` + 独立挂点 `vagabond_sword` / `vagabond_shield`、亡者士兵 `hollow_soldier`。
+   - **保持矢量后备**：其余 3 个出身（`hero` / `warrior` / `bandit`）、其余敌人与 Boss（`archer` / `elite` / `boss` / `duo`）、其余 8 个区域、玩家未实现动作/装备（`use_item` / `riposte` / `charge` / `stunT > 0` / `knife` / `ender_sword`）、`F2` 矢量模式以及 Node 无头环境（`typeof Image === 'undefined'` 时自动降级为 `vector` + `640×360`）。
+3. **细节契约**：`docs/ART_SPEC.md` 与 `docs/ARCHITECTURE_v0.8.md`。
 
 ---
 
@@ -342,29 +370,33 @@ S.Content.register({
   - 第 3 层：`irithyll` / `iron_keep` → `anor_londo`（亚诺尔隆德）
   - 第 4 层：`anor_londo` → 三门同开：`ash_lake`（秘境 · 灰烬湖 → `kiln`）/ `kiln`（终焉 · 初始火炉）/ `untended_graves`（秘境 · 无主墓地 → `kiln`）
   - 第 5 层：`kiln`（初始火炉） → 击败最终 Boss 抉择 **传火** 或 **灭火**。
-- **操作按键速查**：`WASD`/方向键移动、`鼠标` 瞄准、`左/右键` 轻重击、`空格` 翻滚、`Shift` 格挡/弹反、`E` 互动/处决/商店赐福、`Q` 主动道具、`R` 使用消耗品、`F`/滚轮 切换消耗品、`C` / `Tab` 角色状态面板、`` ` `` 调试作弊菜单、`Esc` 暂停/关闭面板、`M` 静音。
+- **操作按键速查**：`WASD`/方向键移动、`鼠标` 瞄准、`左/右键` 轻重击、`空格` 翻滚、`Shift` 格挡/弹反、`E` 互动/处决/商店赐福、`Q` 主动道具、`R` 使用消耗品、`F`/滚轮 切换消耗品、`C` / `Tab` 角色状态面板、`F2` 切换像素/矢量渲染、`` ` `` 调试作弊菜单、`Esc` 暂停/关闭面板、`M` 静音。
 
 ---
 
 ## 4. 测试与验证清单
 
 ```powershell
+node tools/check_assets.cjs
 node _test/smoke.cjs
 node _test/map_audit.cjs
 node _test/soul_audit.cjs
 ```
 
-- `_test/smoke.cjs`：覆盖版本号（`0.5.0`）、11 模块结构、9 大地图配置与全分支/双秘境/双结局流程、战斗循环与顿帧输入缓冲、死亡返回 `class_select`、5 维属性与 4 出身立绘/韧性条、v0.4.0 框架 10 项测试组，以及 **v0.5.0 新增 10 项测试组**（赐福价格单调递增与上限校验、升级同步与衍生数值、HP/精力按比例缩放边界、预分配取消与确认、3 个新事件及防泄漏、商店赐福点交互与冻结、消耗品读条/打断/切换/跨层/序列化、血瓶比例回复、难度钩子零回归、4 出身零回归与 `S.Debug.levelUp` / `resetLevel`）。
+- `tools/check_assets.cjs`：纯 Node `zlib` 解码全部 `art/export/*.png`，校验 `master.json` / `lothric.json` 子色板范围、二值 alpha、帧尺寸统一性、`pivot`/`hand` 切片、必备动画标签与 `strikeFrame` 合法性。
+- `_test/smoke.cjs`：覆盖版本号（`0.8.0`）、13 模块结构、9 大地图配置与全分支/双秘境/双结局流程、战斗循环与顿帧输入缓冲、死亡返回 `class_select`、5 维属性与 4 出身立绘/韧性条、v0.4.0 框架 10 项测试组、v0.5.0 赐福/消耗品 10 项测试组、v0.6.0/v0.7.0 末影剑/库仑定律/双 Boss 回归组，以及 **v0.8.0 像素系统 5 项测试组**（无头自动降级与资源包挂载、`resolveFacing` 四向与镜像、动画播放器 `strikeFrame` 玩法阶段及 `attackSpeed` 缩放映射、三档可视区域边界钳制与双向反投影、`toggleRenderMode` 不改变任何玩法状态）。
 - `_test/map_audit.cjs`：验证仅加载前三模块（`core.js → biomes.js → world.js`）可独立运行，并完成 90 张跨层全区域随机地图 549 万+ 边界采样点的零漏缝/零重叠/单邻居不变量审计。
 - `_test/soul_audit.cjs`：无头调研第 1~5 层（含双分支与双秘境，每区域 200 局样本）平均魂收入，并打印当前 `S.Blessing.CONFIG` 模拟等级进度与 `Lv1~Lv30` 单级/累计升级价格表。
-- `_test/diag.html` / `_test/shot.html`：已同步更新 11 模块 `<script>` 加载顺序，真浏览器自动自检 HiDPI 物理像素、9 大地图亮度、云剑光效与帧耗时。
+- `_test/diag.html` / `_test/shot.html`：已同步更新 13 模块 `<script>` 加载顺序并接入 `S.Sprites.preload` 等待门禁；`diag.html` 在像素 `512×288` 下自动自检 HiDPI 物理像素、9 大地图亮度、云剑/双 Boss 与 `< 16ms` 帧耗时（已修复外墙像素采样误命中砖缝或隔墙的问题）。
+- `_test/screenshots/v0.8.0/`：存档同位置像素 vs 矢量对比截图、三档可视区域对比图与流浪骑士/亡者士兵全部动作 4× 放大 GIF / contact sheet。
 
 ---
 
 ## 5. 已知待办与后续 Roadmap
 
-1. **拍板占位数值（P0 · 见 `TODO.md` 7 类占位项）**：由负责人结合 `_test/soul_audit.cjs` 调研数据敲定 `S.Blessing.CONFIG`、`S.Difficulty.CONFIG` 与 `S.ConsumableConfig` 正式曲线与数值。
-2. **商店货架与正式内容填充（P0 · 基于 v0.4.0 / v0.5.0 框架）**：在商店房实装货架购买交互（复用 `run.spendSouls(price, 'shop')`），并在 `js/content.js` 批量补充正式被动遗物、主武器、主动法术/祷告与消耗品，丰富 `'treasure'` / `'shop'` / `'boss'` / `'secret'` 道具池。
-3. **激活「感应」异常状态效果（P1）**：利用现有 `player.getStatusProcHook()` 与 `enemy.lastStatusHook` 遥测通道，实装出血/剧毒/冻伤等具体异常状态逻辑与提示。
-4. **分区域敌人 / Boss 变体与多样化房型（P1）**：通过 `S.Content` 注册 `'enemy'` / `'boss'` 分区域变体并接入 `S.Difficulty` 跨层曲线。
-5. **通用动作预输入缓冲与可选地形机制（P2）**：扩展攻击/翻滚后摇末尾 `0.12s` 预输入缓冲，并在 `biomes.js` 挂载毒沼/熔岩等可选地形钩子。
+1. **拍板像素化铺开与外观/平衡决策（P0 · 见 `TODO.md`）**：由负责人评审 `_test/screenshots/v0.8.0/` 与 `art/ref/REFERENCES.md` 后决定：是否全面像素化其余 3 出身/敌人/Boss/8 大区域、艾尔登法环 Wiki 与现行立绘出入如何取舍、以及 `512×288` 视口下骨弓手（射程 `430`）南北向屏外开火是否需补充屏幕边缘方向警示。
+2. **拍板占位数值（P0 · 见 `TODO.md` 占位项）**：由负责人结合 `_test/soul_audit.cjs` 调研数据敲定 `S.Blessing.CONFIG`、`S.Difficulty.CONFIG` 与 `S.ConsumableConfig` 正式曲线与数值。
+3. **商店货架与正式内容填充（P0 · 基于 v0.4.0 / v0.5.0 框架）**：在商店房实装货架购买交互（复用 `run.spendSouls(price, 'shop')`），并在 `js/content.js` 批量补充正式被动遗物、主武器、主动法术/祷告与消耗品，丰富 `'treasure'` / `'shop'` / `'boss'` / `'secret'` 道具池。
+4. **激活「感应」异常状态效果（P1）**：利用现有 `player.getStatusProcHook()` 与 `enemy.lastStatusHook` 遥测通道，实装出血/剧毒/冻伤等具体异常状态逻辑与提示。
+5. **分区域敌人 / Boss 变体与多样化房型（P1）**：通过 `S.Content` 注册 `'enemy'` / `'boss'` 分区域变体并接入 `S.Difficulty` 跨层曲线。
+6. **通用动作预输入缓冲与可选地形机制（P2）**：扩展攻击/翻滚后摇末尾 `0.12s` 预输入缓冲，并在 `biomes.js` 挂载毒沼/熔岩等可选地形钩子。

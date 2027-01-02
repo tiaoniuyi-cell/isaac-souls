@@ -5,6 +5,13 @@
 var S = (window.S = window.S || {});
 
 S.Game = {
+  VIEWPORTS: {
+    '512x288': { id: '512x288', artW: 512, artH: 288, viewW: 1024, viewH: 576, label: '512×288 (1.25×)' },
+    '576x324': { id: '576x324', artW: 576, artH: 324, viewW: 1152, viewH: 648, label: '576×324 (1.11×)' },
+    '640x360': { id: '640x360', artW: 640, artH: 360, viewW: 1280, viewH: 720, label: '640×360 (1.0×)' }
+  },
+  renderMode: (typeof Image === 'undefined') ? 'vector' : 'pixel',
+  viewportId: (typeof Image === 'undefined') ? '640x360' : '512x288',
   canvas: null,
   ctx: null,
   state: 'title',
@@ -66,7 +73,41 @@ S.Game = {
   renderScaleX: 1,
   renderScaleY: 1,
   boundResize: null,
+  _boundF2: null,
   MINIMAP: { cell: 24, right: 32, top: 94, pad: 10 },
+
+  getViewport: function () {
+    return this.VIEWPORTS[this.viewportId] || this.VIEWPORTS['512x288'];
+  },
+
+  setRenderMode: function (mode) {
+    if (mode !== 'pixel' && mode !== 'vector') return this.renderMode;
+    if (typeof Image === 'undefined' && mode === 'pixel') {
+      this.renderMode = 'vector';
+      return this.renderMode;
+    }
+    this.renderMode = mode;
+    return this.renderMode;
+  },
+
+  toggleRenderMode: function () {
+    return this.setRenderMode(this.renderMode === 'pixel' ? 'vector' : 'pixel');
+  },
+
+  setViewport: function (id) {
+    var vp = this.VIEWPORTS[id];
+    if (!vp) return this.getViewport();
+    this.viewportId = vp.id;
+    if (S.Camera && S.Camera.setViewport) {
+      S.Camera.setViewport(vp.viewW, vp.viewH);
+      if (this.player) {
+        S.Camera.snap(this.player.x, this.player.y, this.bounds());
+      } else if (S.World && S.World.playerStart) {
+        S.Camera.snap(S.World.playerStart.x, S.World.playerStart.y, this.bounds());
+      }
+    }
+    return vp;
+  },
 
   bounds: function () {
     return S.World.bounds;
@@ -97,6 +138,12 @@ S.Game = {
   init: function (canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    if (typeof Image === 'undefined') {
+      this.renderMode = 'vector';
+      this.viewportId = '640x360';
+    }
+    var vp = this.getViewport();
+    if (S.Camera && S.Camera.setViewport) S.Camera.setViewport(vp.viewW, vp.viewH);
     this.pendingSeed = this.readUrlSeed();
     this.seed = (S.RNG && S.RNG.getSeed) ? S.RNG.getSeed() : 0;
     S.Input.init(canvas);
@@ -112,6 +159,19 @@ S.Game = {
     if (typeof window !== 'undefined' && window.addEventListener && !this.boundResize) {
       this.boundResize = function () { self.syncCanvasSize(); };
       window.addEventListener('resize', this.boundResize);
+    }
+    if (typeof window !== 'undefined' && !window.__SOULS_TEST__ && window.addEventListener && !this._boundF2) {
+      this._boundF2 = function (e) {
+        if (e && (e.code === 'F2' || e.key === 'F2') && !e.repeat) {
+          self.toggleRenderMode();
+          if (S.Audio && S.Audio.ui) S.Audio.ui();
+          if (self.state === 'play' || self.state === 'paused') {
+            self.msg(self.renderMode === 'pixel' ? '渲染模式：像素' : '渲染模式：矢量', 'normal', 1.2);
+          }
+          e.preventDefault();
+        }
+      };
+      window.addEventListener('keydown', this._boundF2);
     }
 
     S.Camera.snap(S.World.playerStart.x, S.World.playerStart.y, this.bounds());
@@ -1221,7 +1281,7 @@ S.Game = {
       if (this.msgs[i].t > this.msgs[i].dur) this.msgs.splice(i, 1);
     }
 
-    var lead = 78;
+    var lead = 78 * ((S.Camera.viewW || S.W) / S.W);
     S.Camera.follow(p.x, p.y, dt, this.bounds(), Math.cos(p.aim) * lead, Math.sin(p.aim) * lead);
     S.Camera.update(dt);
     S.fx.update(dt);
@@ -1322,9 +1382,13 @@ S.Game = {
     this.emberT -= dt;
     if (this.emberT <= 0) {
       this.emberT = 0.12;
+      var ox = (S.Camera.renderOx !== undefined) ? S.Camera.renderOx : S.Camera.ox;
+      var oy = (S.Camera.renderOy !== undefined) ? S.Camera.renderOy : S.Camera.oy;
+      var vw = S.Camera.viewW || S.W;
+      var vh = S.Camera.viewH || S.H;
       S.fx.dot(
-        S.Camera.ox + S.rand(-40, S.W + 40),
-        S.Camera.oy + S.H + 8,
+        ox + S.rand(-40, vw + 40),
+        oy + vh + 8,
         S.rand(-14, 14), S.rand(-60, -24),
         S.rand(2.4, 5), S.rand(0.8, 2),
         'rgba(255,150,70,0.5)', { drag: 0.2, grav: -10, add: true }
@@ -1552,9 +1616,27 @@ S.Game = {
     } else if (this.state === 'victory' && this.victoryT >= 1.1) {
       S.HUD.drawOverlays(ctx, this);
     } else {
-      S.Renderer.drawWorld(ctx, this);
-      S.Renderer.drawLighting(ctx, this);
-      S.Renderer.drawScene(ctx, this);
+      var vp = this.getViewport ? this.getViewport() : { artW: 640, artH: 360, viewW: S.W, viewH: S.H };
+      var viewW = vp.viewW || S.Camera.viewW || S.W;
+      var viewH = vp.viewH || S.Camera.viewH || S.H;
+      if (this.renderMode === 'pixel' && typeof Image !== 'undefined' && S.Renderer && S.Renderer.drawPixelFrame) {
+        S.Renderer.drawPixelFrame(ctx, this, vp);
+        ctx.setTransform(this.renderScaleX, 0, 0, this.renderScaleY, 0, 0);
+        if (S.Renderer.drawWorldOverlay) S.Renderer.drawWorldOverlay(ctx, this);
+      } else {
+        var vsx = S.W / viewW;
+        var vsy = S.H / viewH;
+        ctx.save();
+        if (Math.abs(vsx - 1) > 1e-6 || Math.abs(vsy - 1) > 1e-6) {
+          ctx.scale(vsx, vsy);
+        }
+        var vecOpts = { viewW: viewW, viewH: viewH, ox: S.Camera.ox, oy: S.Camera.oy, pixel: false, overlaySplit: false };
+        S.Renderer.drawWorld(ctx, this, vecOpts);
+        S.Renderer.drawLighting(ctx, this, vecOpts);
+        S.Renderer.drawScene(ctx, this, vecOpts);
+        ctx.restore();
+        ctx.setTransform(this.renderScaleX, 0, 0, this.renderScaleY, 0, 0);
+      }
 
       if (this.player.alive && this.player.hp / this.player.hpMax < 0.32) {
         var pulse = 0.5 + Math.sin(this.time * 4.5) * 0.5;
@@ -1625,7 +1707,12 @@ S.boot = function () {
   if (typeof document !== 'undefined' && S.VERSION) {
     document.title = '灰烬余火 · Ashes Remain ' + S.versionLabel();
   }
-  S.Game.init(canvas);
+  var startInit = function () { S.Game.init(canvas); };
+  if (S.Sprites && S.Sprites.preload) {
+    S.Sprites.preload(startInit);
+  } else {
+    startInit();
+  }
 };
 
 if (!window.__SOULS_TEST__) {

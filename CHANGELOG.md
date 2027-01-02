@@ -23,6 +23,38 @@
 - 基于 v0.4.0 / v0.5.0 底层框架填充正式被动遗物、主武器、主动法术与消耗品内容
 - 商店货架购买系统（为「余魂」提供购买消耗品与商店道具出口，复用 `run.spendSouls`）
 - 敲定 `TODO.md` 占位数值：赐福价格曲线、跨层难度缩放系数、消耗品参数与异常状态效果（流血 / 剧毒 / 冻伤）
+- 视负责人对 `v0.8.0` 洛斯里克高墙小样的对比评审结果，决定是否推进其余 3 出身、敌人/Boss 与 8 大区域的全面像素化
+
+---
+
+## [v0.8.0] - 2027-01-02
+
+> **发版说明**：`v0.8.0`（`Pixel Wall Sample`）已完成发版检查全部 4 步，已推送至 GitHub `main` 分支（排除 `art/ref/` 本地参考图）并同步发布 `v0.8.0` Release。
+
+### 新增与架构实现
+- **美术规格与色板体系（`docs/ART_SPEC.md`、`art/palette/`）**：
+  - 定稿 `docs/ART_SPEC.md`，确立 `1 美术像素 = 2 逻辑单位`、`20×20` 像素地砖（`40×40` 逻辑单位，保持玩法数值与碰撞几何零变更）、斜 45° 墙体/柱头/门垛/雾门几何、左上固定主光源与 `< 32px` 禁抖动/禁抗锯齿/二值透明通道规范。
+  - 建立全局总色板 `art/palette/master.json`（47 色，含统一暗石黑紫描边 `#141218`、深影 `#0d0c12`、雾门基础 `#bfc9dc` 及 12 组材质色阶）与洛斯里克区域子色板 `art/palette/lothric.json`（46 色，为 `master.json` 严格子集）。
+- **零 npm 依赖资产管线（`tools/build_assets.cjs`、`tools/check_assets.cjs`、`art/src/`、`art/export/`、`js/assets.js`）**：
+  - 编写纯 Node 内置模块打包脚本 `tools/build_assets.cjs`（汇总 `art/export/*.png` + `*.json` 与 `art/src/*.anim.json` 生成带禁止手改头部的离线 base64 内嵌图集 `js/assets.js`，兼容双击 `file://` 直接运行，严禁打包 `art/ref/`）与合规校验脚本 `tools/check_assets.cjs`（内置 `zlib` PNG 解码、校验帧尺寸一致性、`pivot`/`hand` 切片、动画标签、`strikeFrame` 范围、二值 alpha 与色板子集）。
+  - 先行通过 Aseprite MCP 完成 `20×20` 测试物件 `crate`（木箱）并跑通「绘图 → 导出 → `check_assets.cjs` → `build_assets.cjs` → 游戏内显示」全流程闭环。
+- **运行时精灵系统与 13 模块加载架构（`js/sprites.js`、`js/core.js`、`js/content.js`、`index.html`）**：
+  - 新增 `js/sprites.js`（`S.Sprites`），实现全资源异步预加载（`preload` / `isReady`，在 `S.boot()` 及测试页就绪前阻塞开局）、四方向解析 `resolveFacing`（`down` / `up` / `side` + 左右水平镜像 `flipX`）、动画播放器 `createPlayer` / `resolveFrame` / `updateAnim`（支持自由时间循环、单次定格、帧事件与 `strikeFrame` 玩法阶段映射 `windup`/`active`/`recover`）、纯白受击剪影 `flashCanvas` 与精英换色 `recolorSheet` 离屏缓存，以及 `resolveAnchor` 手部挂点非镜像独立旋转。
+  - 更新 `index.html`、`_test/shot.html`、`_test/diag.html` 与 `_test/smoke.cjs` 为 13 模块严格单向加载序列（`core → content → effects → blessing → biomes → world → assets → sprites → renderer → entities → hud → game → debug`）；`S.Content` / `S.CLASSES` / `S.ENEMY_STATS` 支持可选 `sprite` 字段。
+- **像素渲染管线、高清覆盖层与可配置可视区域（`js/renderer.js`、`js/game.js`、`js/core.js`、`js/debug.js`）**：
+  - 实现低清世界与高清 UI 分离渲染管线：世界画布 `pixelCanvas`（`artW×artH`，`imageSmoothingEnabled = false`，镜头位置按 `Math.round(ox / 2)` 取整到美术像素）→ 离屏动态光照与天气暗角 → 两段式锐利缩放（最近邻整数倍放大至 `sharpCanvas` 后高质量平滑缩小至主画布）→ `1280×720` + DPR 逻辑变换下由 `S.Renderer.drawWorldOverlay` 绘制高清操作指引文字、门牌、铭牌、敌人/Boss 血条韧性条、电荷标记与飘字，并按现有高清画法绘制 HUD 与出身立绘。
+  - 实现斜 45° 墙顶/墙面、8.5 格门垛半砖裁剪、拐角柱衔接、垂直墙逐格切片与 5×1 / 1×5 雾门同实体 Y 排序遮挡；`roomCache` 缓存键区分 `px:` 与 `vec:` 前缀。
+  - 新增 `F2` 快捷键与调试面板一键切换「像素 / 矢量」模式及三档可视区域预设（`512×288` 默认 `1.25×`、`576×324` `1.11×`、`640×360` `1.0×`），同步更新 `S.Camera.setViewport` / `screenToWorld` / `worldToScreen` 与 `S.Input.aimAngle`；Node 无头环境（`typeof Image === 'undefined'`）自动降级为 `vector` + `640×360` 且零报错。
+- **参考资料收集与洛斯里克高墙小样美术（`art/ref/`、`art/src/`、`art/export/`）**：
+  - 收集 56 张参考图并编写 `art/ref/REFERENCES.md`（覆盖艾尔登法环四出身、黑魂 3 亡者士兵及 21 张洛斯里克高墙场景图、像素化要点、推荐子色板及 Wiki 与现行立绘设定出入报告；`art/ref/` 严禁打包或上传 GitHub）。
+  - 通过 Aseprite MCP 完成洛斯里克小样绘制与导出：`lothric_tiles`（`20×20` 地板变体、墙顶、墙面、墙角、柱头、门槛、4 帧循环雾门、4 帧循环火把与阴影）、`humanoid_base` 通用人形素体 + `vagabond` 流浪骑士身体与装备合层精灵 + 独立挂点武器 `vagabond_sword` 与盾牌 `vagabond_shield`、`hollow_soldier` 亡者士兵 4 方向完整动作（含前摇保护不覆盖受击动画）；其余出身（`hero`/`warrior`/`bandit`）、敌人/Boss（`archer`/`elite`/`boss`/`duo`）、`ender_sword` / `use_item` / `riposte` 及其余 8 大区域保持矢量后备。
+- **文档补全**：新增 `docs/ARCHITECTURE_v0.8.md` 简要说明 13 模块加载、`S.Sprites` 运行时契约、视口反投影、两段式锐利缩放与高清覆盖层分离机制。
+
+### 测试与截图
+- `_test/smoke.cjs` 新增 `v0.8.0` 5 组回归测试（无头自动降级与资源包挂载、`resolveFacing` 四方向/临界值/越界角度解析、动画播放器 `strikeFrame` 玩法阶段及 `attackSpeed` 缩放映射、三档可视区域镜头钳制与双向反投影、`toggleRenderMode` 切换不改变任何玩法状态）。
+- 修复 `_test/diag.html` 实心外墙像素采样点在贴近砖缝或隔墙时的误判并扩展多随机种子校验，确认本地静态服务器与 `file://` 下控制台零报错且像素模式单帧耗时满足 `< 16ms` 约束。
+- 在 `_test/screenshots/v0.8.0/` 归档同位置像素 vs 矢量对比截图（起始房、战斗中、雾门、火把光照）、三档可视区域截图以及流浪骑士/亡者士兵全部动作 4× 放大 GIF 与 contact sheet。
+- 更新 `js/core.js` 版本号为 `0.8.0`（`2027-01-02` · `Pixel Wall Sample`），同步更新 `CHANGELOG.md`、`HANDOVER.md`、`README.md` 与 `TODO.md`（含镜头拉近后骨弓手屏外开火观察数据与待负责人决策项）。
 
 ---
 

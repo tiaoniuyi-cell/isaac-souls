@@ -19,6 +19,8 @@
 <script src="../js/blessing.js"></script>
 <script src="../js/biomes.js"></script>
 <script src="../js/world.js"></script>
+<script src="../js/assets.js"></script>
+<script src="../js/sprites.js"></script>
 <script src="../js/renderer.js"></script>
 <script src="../js/entities.js"></script>
 <script src="../js/hud.js"></script>
@@ -29,15 +31,37 @@
   var q = new URLSearchParams(location.search);
   var scene = q.get('scene') || 'title';
   var biomeId = q.get('biome') || 'lothric';
-  if (scene === 'title') return;
+  var modeParam = q.get('mode');
+  var vpParam = q.get('vp');
+  var crateTest = q.get('crateTest') === '1';
+
+  function applyViewParams() {
+    var g = S.Game;
+    if (modeParam === 'pixel' || modeParam === 'vector') g.setRenderMode(modeParam);
+    if (vpParam && g.VIEWPORTS && g.VIEWPORTS[vpParam]) g.setViewport(vpParam);
+  }
+
+  if (scene === 'title') {
+    S.Sprites.preload(function () {
+      if (!S.Game.canvas) S.Game.init(document.getElementById('game'));
+      applyViewParams();
+    });
+    return;
+  }
 
   function camera() { S.Camera.snap(S.Game.player.x, S.Game.player.y, S.Game.bounds()); }
 
   function setup() {
     var g = S.Game;
     var w = S.World;
+    applyViewParams();
     g.startRun(biomeId);
     g.msgs.length = 0;
+    if (crateTest) {
+      g.testProps = [{ id: 'crate', x: w.startRoom.cx + 90, y: w.startRoom.cy + 40, frame: 0 }];
+    } else {
+      g.testProps = null;
+    }
 
     if (scene === 'start') {
       g.currentRoom = w.startRoom;
@@ -176,8 +200,14 @@
       camera();
     }
   }
-  if (document.readyState === 'complete') setup();
-  else window.addEventListener('load', setup);
+  function bootShot() {
+    S.Sprites.preload(function () {
+      if (!S.Game.canvas) S.Game.init(document.getElementById('game'));
+      setup();
+    });
+  }
+  if (document.readyState === 'complete') bootShot();
+  else window.addEventListener('load', bootShot);
 })();
 </script>
 </body>

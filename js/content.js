@@ -123,6 +123,31 @@ S.ConsumableConfig = {
     return null;
   }
 
+  function normalizeSprite(raw, id) {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw === 'string') {
+      var trimmed = raw.trim();
+      if (!trimmed) throw new Error('内容注册失败 [' + id + ']：sprite 字符串不能为空');
+      return trimmed;
+    }
+    if (isPlainObject(raw)) {
+      if (typeof raw.id !== 'string' || !raw.id.trim()) {
+        throw new Error('内容注册失败 [' + id + ']：sprite 对象缺少有效的 id');
+      }
+      var out = { id: raw.id.trim() };
+      if (raw.layer !== undefined) out.layer = raw.layer;
+      if (isPlainObject(raw.pivotOffset)) {
+        out.pivotOffset = {
+          x: Number(raw.pivotOffset.x) || 0,
+          y: Number(raw.pivotOffset.y) || 0
+        };
+      }
+      if (raw.rotateWithAim !== undefined) out.rotateWithAim = !!raw.rotateWithAim;
+      return out;
+    }
+    throw new Error('内容注册失败 [' + id + ']：sprite 必须为字符串、对象或 null');
+  }
+
   function cloneEntry(entry) {
     var copy = {
       id: entry.id,
@@ -133,7 +158,8 @@ S.ConsumableConfig = {
       unlocked: entry.unlocked,
       pools: entry.pools.slice(),
       weight: entry.weight,
-      icon: entry.icon
+      icon: entry.icon,
+      sprite: normalizeSprite(entry.sprite, entry.id)
     };
     if (entry.kind === 'passive') {
       copy.modifiers = cloneModifiers(entry.modifiers, entry.id);
@@ -222,7 +248,8 @@ S.ConsumableConfig = {
         unlocked: def.unlocked === undefined ? true : !!def.unlocked,
         pools: cloneStringArray(def.pools, 'pools', id),
         weight: weight,
-        icon: (typeof def.icon === 'string' && def.icon) ? def.icon : id
+        icon: (typeof def.icon === 'string' && def.icon) ? def.icon : id,
+        sprite: normalizeSprite(def.sprite, id)
       };
 
       if (def.kind === 'passive') {

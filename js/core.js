@@ -4,9 +4,9 @@
  * ===================================================================== */
 var S = (window.S = window.S || {});
 
-S.VERSION = '0.7.0';
-S.VERSION_DATE = '2027-01-01';
-S.VERSION_TAG = 'Thunder & Lightning';
+S.VERSION = '0.8.0';
+S.VERSION_DATE = '2027-01-02';
+S.VERSION_TAG = 'Pixel Wall Sample';
 S.versionLabel = function () { return 'v' + S.VERSION; };
 
 S.SERIF = '"Palatino Linotype", "Baskerville Old Face", "Book Antiqua", "Garamond", "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "Songti SC", "FangSong", "STSong", serif';
@@ -507,25 +507,37 @@ S.fx = {
 S.Camera = {
   x: 0, y: 0,
   ox: 0, oy: 0,
+  renderOx: undefined, renderOy: undefined,
+  viewW: S.W, viewH: S.H,
   shakeT: 0, shakeDur: 0, shakeMag: 0,
   sx: 0, sy: 0,
 
+  setViewport: function (vw, vh) {
+    this.viewW = (typeof vw === 'number' && isFinite(vw) && vw > 0) ? vw : S.W;
+    this.viewH = (typeof vh === 'number' && isFinite(vh) && vh > 0) ? vh : S.H;
+  },
+
   snap: function (px, py, bounds) {
-    this.x = px - S.W / 2;
-    this.y = py - S.H / 2;
+    var vw = this.viewW || S.W;
+    var vh = this.viewH || S.H;
+    this.x = px - vw / 2;
+    this.y = py - vh / 2;
     if (bounds) {
-      this.x = this.axis(this.x, bounds.x0, bounds.x1, S.W);
-      this.y = this.axis(this.y, bounds.y0, bounds.y1, S.H);
+      this.x = this.axis(this.x, bounds.x0, bounds.x1, vw);
+      this.y = this.axis(this.y, bounds.y0, bounds.y1, vh);
     }
     this.ox = this.x; this.oy = this.y;
+    this.renderOx = this.ox; this.renderOy = this.oy;
   },
 
   follow: function (px, py, dt, bounds, leadX, leadY) {
-    var tx = px - S.W / 2 + (leadX || 0);
-    var ty = py - S.H / 2 + (leadY || 0);
+    var vw = this.viewW || S.W;
+    var vh = this.viewH || S.H;
+    var tx = px - vw / 2 + (leadX || 0);
+    var ty = py - vh / 2 + (leadY || 0);
     if (bounds) {
-      tx = this.axis(tx, bounds.x0, bounds.x1, S.W);
-      ty = this.axis(ty, bounds.y0, bounds.y1, S.H);
+      tx = this.axis(tx, bounds.x0, bounds.x1, vw);
+      ty = this.axis(ty, bounds.y0, bounds.y1, vh);
     }
     var k = 1 - Math.exp(-6.5 * dt);
     this.x = S.lerp(this.x, tx, k);
@@ -548,6 +560,8 @@ S.Camera = {
     }
     this.ox = this.x + this.sx;
     this.oy = this.y + this.sy;
+    this.renderOx = this.ox;
+    this.renderOy = this.oy;
   },
 
   shake: function (mag, dur) {
@@ -562,8 +576,28 @@ S.Camera = {
     ctx.translate(-Math.round(this.ox), -Math.round(this.oy));
   },
 
-  sxOf: function (wx) { return wx - this.ox; },
-  syOf: function (wy) { return wy - this.oy; }
+  screenToWorld: function (sx, sy) {
+    var vw = this.viewW || S.W;
+    var vh = this.viewH || S.H;
+    return {
+      x: this.ox + (sx / S.W) * vw,
+      y: this.oy + (sy / S.H) * vh
+    };
+  },
+
+  worldToScreen: function (wx, wy) {
+    var vw = this.viewW || S.W;
+    var vh = this.viewH || S.H;
+    var ox = (this.renderOx !== undefined) ? this.renderOx : this.ox;
+    var oy = (this.renderOy !== undefined) ? this.renderOy : this.oy;
+    return {
+      x: ((wx - ox) / vw) * S.W,
+      y: ((wy - oy) / vh) * S.H
+    };
+  },
+
+  sxOf: function (wx) { return this.worldToScreen(wx, 0).x; },
+  syOf: function (wy) { return this.worldToScreen(0, wy).y; }
 };
 
 /* ------------------------------ 输入 ------------------------------ */
@@ -653,7 +687,8 @@ S.Input = {
   },
 
   aimAngle: function (wx, wy) {
-    return Math.atan2(S.Camera.oy + this.mouse.y - wy, S.Camera.ox + this.mouse.x - wx);
+    var w = S.Camera.screenToWorld(this.mouse.x, this.mouse.y);
+    return Math.atan2(w.y - wy, w.x - wx);
   },
 
   endFrame: function () {
@@ -913,6 +948,7 @@ S.CLASSES = {
       en: 'VAGABOND',
       tag: '均衡重装',
       desc: '高生命与坚韧身板，攻守均衡的王国流放骑士。',
+      sprite: 'vagabond',
       accent: ['#9cb6de', 'rgba(156,182,222,0.42)', 'rgba(108,138,188,0.18)'],
       attrs: { vigor: 15, endurance: 11, strength: 14, dexterity: 13, arcane: 7 }
     },
